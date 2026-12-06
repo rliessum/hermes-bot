@@ -22,7 +22,7 @@ import { VAULT_FORM_FENCE } from '../lib/vault-form'
 import { findQuestions, parseAnswersPrompt } from '../lib/questions'
 import { findTweets, type TweetMatch } from '../lib/tweets'
 import { citedPathsByMessage, isServablePath, mediaIndex, mediaRef, referencedFiles, remarkMedia, withoutUnfinishedTag, type MediaRef, type MediaSink } from '../lib/media'
-import { normalizeHref } from '../lib/links'
+import { markdownUrlTransform, safeExternalHref } from '../lib/links'
 import { completedMessageStamp, findRanges } from '../lib/find'
 import { mentionedSlug, mentionIndex as buildMentionIndex, remarkMentions } from '../lib/mentions'
 import { approvedMailIds, hoistMailFences, MAIL_APPROVED_FENCE, MAIL_FENCE, withoutMailInstruction } from '../lib/mail'
@@ -79,7 +79,9 @@ function MarkdownLink({ href, children, node: _node, ...props }: ComponentProps<
   if (context && media) return <MediaEmbed media={media} profile={context.profile} version={context.version} onOpenImage={context.openImage} onOpenDocument={context.openDocument} />
   const mentioned = mentionedSlug(href)
   if (mentioned) return <button type="button" className="mention-chip" onClick={() => mentions?.onOpenBot(mentioned)}>{children}</button>
-  return <a {...props} href={normalizeHref(href)} target="_blank" rel="noreferrer noopener">{children}</a>
+  const safeHref = safeExternalHref(href)
+  if (!safeHref) return <span>{children}</span>
+  return <a {...props} href={safeHref} target="_blank" rel="noreferrer noopener">{children}</a>
 }
 
 /**
@@ -99,9 +101,10 @@ function MarkdownParagraph({ node, children }: ComponentProps<'p'> & ExtraProps)
 // A remote image that loads on its own can leak data through its URL.
 function MarkdownImage({ src, alt }: ComponentProps<'img'> & ExtraProps) {
   const { t } = useTranslation()
-  const url = typeof src === 'string' ? src : ''
-  // `data:` and `blob:` never arrive: the markdown url transform empties them before this runs.
-  return <a href={url} target="_blank" rel="noreferrer noopener">{alt || t('messages.imageFallback')}</a>
+  const safeSrc = safeExternalHref(typeof src === 'string' ? src : undefined)
+  const label = alt || t('messages.imageFallback')
+  if (!safeSrc || /^mailto:/i.test(safeSrc)) return <span>{label}</span>
+  return <a href={safeSrc} target="_blank" rel="noreferrer noopener">{label}</a>
 }
 
 type HastNode = { type: string; value?: string; children?: HastNode[] }
@@ -240,7 +243,7 @@ export const Markdown = memo(function Markdown({ content, profile, version, stre
   return (
     <MediaContext.Provider value={context}>
       <TweetContext.Provider value={tweets}>
-        <ReactMarkdown remarkPlugins={plugins} components={MARKDOWN_COMPONENTS}>{source}</ReactMarkdown>
+        <ReactMarkdown remarkPlugins={plugins} urlTransform={markdownUrlTransform} components={MARKDOWN_COMPONENTS}>{source}</ReactMarkdown>
       </TweetContext.Provider>
       {files.length > 0 && <CitedFiles files={files} profile={profile} version={version} hints={citedPaths} onOpenImages={onOpenImages} onOpenDocument={onOpenDocument} />}
     </MediaContext.Provider>
@@ -575,7 +578,7 @@ export function MessageList({ bot, bots, messages, streaming, streamKey, running
   const mailContext = useMemo(() => ({ profile, running, approved: approvedMailIds(messages), onApprove: onSuggestion }), [profile, running, messages, onSuggestion])
   const draftContext = useMemo(() => ({ profile, running, approved: approvedDraftIds(messages), onApprove: onSuggestion }), [profile, running, messages, onSuggestion])
   // The roster is re-read every 30 s: as long as names don’t change, no message is re-parsed.
-  const rosterKey = bots.map((item) => `${item.slug}\n${item.name}\n${item.avatar?.shape}\n${item.avatar?.color}`).join('\n')
+  const rosterKey = bots.map((item) => `${item.slug}\n${item.name}\n${item.avatar?.shape}\n${item.avatar?.color}\n${item.avatar?.image ?? ''}`).join('\n')
   const mentionValue = useMemo<MentionContextValue>(() => ({
     index: buildMentionIndex(bots),
     // Static avatar in the thread: a named bot never animates here, even when working.

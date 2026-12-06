@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { RotateCw, X } from 'lucide-react'
 import type { Bot } from '../types'
 import { BotAvatar, avatarColor, avatarShape } from './BotAvatar'
+import { AvatarImagePicker } from './AvatarImagePicker'
 import {
   BOT_COLORS, BOT_SHAPES, BotCreateError, botCreateErrorText, canonicalShape, createdBotEntry, leastUsed, PROFILE_NAME_MAX,
   profileNameFrom, profileNameIssue, type BotDraft, type KnownProfiles, type ProfileNameIssue,
@@ -20,6 +21,7 @@ interface NewBotDialogProps {
   bots: Bot[]
   /** Hermes answers (or the demo runs): Create is possible. */
   connected: boolean
+  demo?: boolean
   /** Every profile Hermes holds now, hidden ones included; null in the demo. */
   loadKnown: (() => Promise<KnownProfiles>) | null
   /** Creates the bot and opens its chat; rejects with a `BotCreateError` when the profile was not created. */
@@ -78,7 +80,7 @@ function Choices<T extends string>({ label, options, value, onChange, labelOf, r
  * New bot, in two steps: its name (and the Hermes profile name derived from it), then its look. Create makes the
  * profile and its card; the app then opens the bot's chat, where it introduces itself.
  */
-export function NewBotDialog({ bots, connected, loadKnown, onCreate, onClose, onImport }: NewBotDialogProps) {
+export function NewBotDialog({ bots, connected, demo = false, loadKnown, onCreate, onClose, onImport }: NewBotDialogProps) {
   const { t } = useTranslation()
   const titleId = useId()
   const stepId = useId()
@@ -91,6 +93,7 @@ export function NewBotDialog({ bots, connected, loadKnown, onCreate, onClose, on
     return BOT_COLORS.find((color) => color.value === value)!.id
   })
   const [shape, setShape] = useState<ShapeId>(() => leastUsed(BOT_SHAPES, bots.map((bot) => canonicalShape(avatarShape(bot)))))
+  const [customImage, setCustomImage] = useState<string | undefined>(undefined)
   const [known, setKnown] = useState<KnownProfiles | null>(null)
   // A name the gateway refused although nothing on screen knew it (another app created it meanwhile).
   const [refusedName, setRefusedName] = useState<{ slug: string; issue: ProfileNameIssue } | null>(null)
@@ -134,7 +137,7 @@ export function NewBotDialog({ bots, connected, loadKnown, onCreate, onClose, on
     setBusy(true)
     setError('')
     try {
-      await onCreate({ title: clean, slug, color, shape })
+      await onCreate({ title: clean, slug, color, shape, ...(customImage ? { image: customImage } : {}) })
     } catch (failure) {
       if (failure instanceof BotCreateError && NAME_ISSUES.has(failure.reason)) {
         setRefusedName({ slug, issue: failure.reason as ProfileNameIssue })
@@ -172,7 +175,7 @@ export function NewBotDialog({ bots, connected, loadKnown, onCreate, onClose, on
     }
   }
 
-  const previewBot = createdBotEntry({ title: clean || t('newBot.title'), slug: slug || 'new-bot', color, shape })
+  const previewBot = createdBotEntry({ title: clean || t('newBot.title'), slug: slug || 'new-bot', color, shape, ...(customImage ? { image: customImage } : {}) })
   const stepName = step === 0 ? t('newBot.stepName') : t('newBot.stepLook')
 
   return (
@@ -228,10 +231,19 @@ export function NewBotDialog({ bots, connected, loadKnown, onCreate, onClose, on
               label={t('newBot.shape')}
               className="new-bot-shapes"
               options={BOT_SHAPES}
-              value={shape}
-              onChange={setShape}
+              value={customImage ? ('' as ShapeId) : shape}
+              onChange={(next) => {
+                setShape(next)
+                setCustomImage(undefined)
+              }}
               labelOf={(id) => t(`newBot.shapes.${id}`)}
               render={(id) => <span aria-hidden="true"><BotAvatar bot={{ ...previewBot, avatar: { shape: id, color } }} size={26} /></span>}
+            />
+            <AvatarImagePicker
+              value={customImage}
+              onChange={setCustomImage}
+              demo={demo}
+              disabled={busy}
             />
           </div>
         )}

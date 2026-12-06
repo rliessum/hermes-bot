@@ -1,4 +1,5 @@
 import type { Bot, ChatMessage, Routine } from '../types'
+import { sanitizeAvatarImage } from './avatar-image'
 import type { WorkSummary } from './work-summary'
 import { roomMembers, type Room, type RoomContext, type RoomDriverStatus, type RoomEvent } from './rooms'
 import { botMentionTag } from './mentions'
@@ -231,23 +232,76 @@ export function demoRoomEvents(room: Room, bots: Bot[], language: DemoLanguage):
   return [user, ...replies, settled]
 }
 
+const DEMO_AVATARS_KEY = 'hermesbot.demo.botAvatars.v1'
+
+type DemoBotAvatarOverride = { color?: string; shape?: string; image?: string }
+
+function readDemoBotAvatars(): Record<string, DemoBotAvatarOverride> {
+  try {
+    if (typeof localStorage === 'undefined') return {}
+    const raw = localStorage.getItem(DEMO_AVATARS_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const out: Record<string, DemoBotAvatarOverride> = {}
+    for (const [slug, value] of Object.entries(parsed)) {
+      if (!value || typeof value !== 'object') continue
+      const obj = value as Record<string, unknown>
+      const image = sanitizeAvatarImage(obj.image)
+      out[slug] = {
+        ...(typeof obj.color === 'string' ? { color: obj.color } : {}),
+        ...(typeof obj.shape === 'string' ? { shape: obj.shape } : {}),
+        ...(image ? { image } : {}),
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+export function saveDemoBotAvatar(slug: string, avatar: { color?: string; shape?: string; image?: string }) {
+  try {
+    if (typeof localStorage === 'undefined') return
+    const current = readDemoBotAvatars()
+    const image = sanitizeAvatarImage(avatar.image)
+    current[slug] = {
+      ...(avatar.color ? { color: avatar.color } : {}),
+      ...(avatar.shape ? { shape: avatar.shape } : {}),
+      ...(image ? { image } : {}),
+    }
+    localStorage.setItem(DEMO_AVATARS_KEY, JSON.stringify(current))
+  } catch {
+    // Ignore storage quota errors in demo mode.
+  }
+}
+
 /** The demo dataset in one language. Section ids stay the same in every language, so a kept preference still applies. */
 export function demoData(language: DemoLanguage): DemoData {
   const texts = TEXTS[language] ?? TEXTS.en
-  const bots = ROSTER.map(([slug, name, section, minutes, extra]): Bot => ({
-    slug,
-    name,
-    role: texts.bots[slug][0],
-    section: texts.sections[section],
-    sectionId: `section-${section}`,
-    model: 'claude-opus-5-5',
-    status: 'idle',
-    preview: texts.bots[slug][1],
-    timestamp: ago(minutes),
-    unread: 0,
-    hidden: false,
-    ...extra,
-  }))
+  const savedAvatars = readDemoBotAvatars()
+  const bots = ROSTER.map(([slug, name, section, minutes, extra]): Bot => {
+    const saved = savedAvatars[slug]
+    const baseAvatar = extra?.avatar
+    const mergedAvatar = saved
+      ? { color: saved.color ?? baseAvatar?.color, shape: saved.shape ?? baseAvatar?.shape, ...(saved.image ? { image: saved.image } : {}) }
+      : baseAvatar
+    return {
+      slug,
+      name,
+      role: texts.bots[slug][0],
+      section: texts.sections[section],
+      sectionId: `section-${section}`,
+      model: 'claude-opus-5-5',
+      status: 'idle',
+      preview: texts.bots[slug][1],
+      timestamp: ago(minutes),
+      unread: 0,
+      hidden: false,
+      ...extra,
+      ...(mergedAvatar ? { avatar: mergedAvatar } : {}),
+    }
+  })
   const messages: ChatMessage[] = [
     { id: 'demo-1', role: 'user', content: texts.messages[0], createdAt: ago(14) },
     { id: 'demo-2', role: 'assistant', content: texts.messages[1], createdAt: ago(13) },

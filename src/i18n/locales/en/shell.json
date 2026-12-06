@@ -145,7 +145,28 @@
     "confirmHint": "Confirm to write to Hermes.",
     "export": "Export template",
     "back": "Edit again",
+    "cancel": "Cancel",
+    "review": "Review changes",
+    "save": "Save",
+    "saving": "Saving…",
     "saved": "Bot profile saved."
+  },
+  "avatarPicker": {
+    "label": "Custom image",
+    "upload": "Upload image…",
+    "uploading": "Processing…",
+    "fileInput": "Upload custom avatar image",
+    "useShape": "Use shape",
+    "library": "Uploaded avatars",
+    "option": "Uploaded avatar {{index}}",
+    "deleteOption": "Delete uploaded avatar {{index}}",
+    "errors": {
+      "avatar_file_too_large": "Image is too large (10 MB max).",
+      "avatar_unsupported_format": "Use a PNG, JPEG, WebP, or GIF image. SVG files are not allowed.",
+      "avatar_decode_failed": "Could not read this image file.",
+      "avatar_encode_too_large": "Compressed image is still too large for an avatar.",
+      "upload_failed": "Could not save the avatar image."
+    }
   },
   "botImport": {
     "title": "Import a bot",

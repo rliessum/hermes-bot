@@ -2,6 +2,7 @@ import type { Bot } from '../types'
 import type { HermesRpcError } from './hermes'
 import { i18n } from '../i18n'
 import { BotManageError, isRemovedProfile, updateBotCard } from './bot-manage'
+import { sanitizeAvatarImage } from './avatar-image'
 import { newBotSoul } from './bot-kickoff'
 import { UNASSIGNED_SECTION_ID, UNASSIGNED_SECTION_NAME } from './roster-groups'
 
@@ -118,6 +119,7 @@ export interface BotDraft {
   slug: string
   color: string
   shape: string
+  image?: string
 }
 
 /**
@@ -204,8 +206,16 @@ export async function createBot(client: BotCreateClient, draft: BotDraft, option
   }
   const listed = await waitUntilListed(client, draft.slug, wait)
   let cardError: BotManageError | null = null
+  const customImage = sanitizeAvatarImage(draft.image)
   try {
-    await updateBotCard(client, draft.slug, { title: draft.title, shape: draft.shape, color: draft.color, imageKind: 'shape', created: now() })
+    await updateBotCard(client, draft.slug, {
+      title: draft.title,
+      shape: draft.shape,
+      color: draft.color,
+      imageKind: customImage ? 'image' : 'shape',
+      ...(customImage ? { image: customImage } : {}),
+      created: now(),
+    })
   } catch (error) {
     cardError = error instanceof BotManageError ? error : new BotManageError('offline', error instanceof Error ? error.message : String(error))
   }
@@ -226,7 +236,10 @@ export function createdBotEntry(draft: BotDraft, now = new Date()): Bot {
     timestamp: now.toISOString(),
     unread: 0,
     hidden: false,
-    avatar: { shape: draft.shape, color: draft.color },
+    avatar: (() => {
+      const image = sanitizeAvatarImage(draft.image)
+      return { shape: draft.shape, color: draft.color, ...(image ? { image } : {}) }
+    })(),
   }
 }
 

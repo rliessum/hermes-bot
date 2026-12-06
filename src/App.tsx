@@ -24,7 +24,7 @@ import { TeamView } from './components/TeamView'
 import { RoomRoutingDialog } from './components/RoomRoutingDialog'
 import { chipModelLabel, compactNumber, modelLabel } from './lib/model'
 import { ModelPicker } from './components/ModelPicker'
-import { demoChat, demoData, demoRoomDriver, demoRoomEvents, newDemoRoom, type DemoLanguage } from './lib/demo'
+import { demoChat, demoData, demoRoomDriver, demoRoomEvents, newDemoRoom, saveDemoBotAvatar, type DemoLanguage } from './lib/demo'
 import { Sidebar } from './components/Sidebar'
 import { ChatView } from './components/ChatView'
 import { EmailDraftsDock } from './components/EmailDraftCard'
@@ -2490,7 +2490,6 @@ export default function App() {
       if (useChatStore.getState().running || useChatStore.getState().activeChat?.sessionId !== chat.sessionId) return
       await compactForAuto(chat)
     })().catch(() => { /* the next turn routes and checks again */ })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeChat?.sessionId, chatModel, running, compacting, usage?.contextUsed, usage?.contextMax, usage?.compressions])
 
   /** Manual compaction of the open conversation (`session.compress`): idle session only, about 20 seconds. */
@@ -2900,6 +2899,7 @@ export default function App() {
     <NewBotDialog
       bots={bots}
       connected={DEMO || connected}
+      demo={DEMO}
       loadKnown={DEMO ? null : loadKnownProfiles}
       onCreate={createNewBot}
       onClose={() => setNewBotOpen(false)}
@@ -3252,8 +3252,20 @@ export default function App() {
         <BotEditDialog
           bot={editBot}
           client={DEMO ? null : client}
+          demo={DEMO}
           onClose={() => setEditBot(null)}
-          onSaved={() => setNotice(i18n.t('botEdit.saved'))}
+          onSaved={(avatar) => {
+            if (avatar) {
+              const slug = editBot.slug
+              setBots((current) => current.map((item) => (
+                item.slug === slug
+                  ? { ...item, avatar: { color: avatar.color, shape: avatar.shape, ...(avatar.image ? { image: avatar.image } : {}) } }
+                  : item
+              )))
+              if (DEMO) saveDemoBotAvatar(slug, avatar)
+            }
+            setNotice(i18n.t('botEdit.saved'))
+          }}
           onNotice={setNotice}
         />
       )}

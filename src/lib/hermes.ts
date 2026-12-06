@@ -6,6 +6,7 @@ import { delegationTasks, subagentTitle } from './subagent-history'
 import { agentRun, runSubject } from './agent-process'
 import { getAppConfig } from './app-config'
 import { isRemovedProfile } from './bot-manage'
+import { sanitizeAvatarImage } from './avatar-image'
 import { isKickoffMessage, isKickoffPreview } from './bot-kickoff'
 import { UNASSIGNED_SECTION_ID, UNASSIGNED_SECTION_NAME } from './roster-groups'
 import { i18n } from '../i18n'
@@ -577,10 +578,14 @@ export async function loadRoster(client: HermesClient, browserOwner: () => Promi
         .map((value) => Date.parse(isoDate(value) ?? '') || 0)),
       unread: 0,
       hidden: metadata.hidden === true,
-      avatar: {
-        shape: asString(metadata.shape, undefined),
-        color: asString(metadata.color, undefined),
-      },
+      avatar: (() => {
+        const image = metadata.imageKind === 'shape' ? undefined : sanitizeAvatarImage(metadata.image)
+        return {
+          shape: asString(metadata.shape, undefined),
+          color: asString(metadata.color, undefined),
+          ...(image ? { image } : {}),
+        }
+      })(),
       _index: index,
     } satisfies Bot & { _index: number }]
   }).sort((a: Bot & { _index: number }, b: Bot & { _index: number }) => {

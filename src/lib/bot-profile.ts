@@ -1,5 +1,6 @@
 import type { Bot } from '../types'
 import { updateBotCard, type BotManageClient } from './bot-manage'
+import { sanitizeAvatarImage } from './avatar-image'
 
 export interface BotProfileDraft {
   soul: string
@@ -59,7 +60,17 @@ export function downloadTemplate(filename: string, data: unknown) {
   URL.revokeObjectURL(url)
 }
 
-export async function saveBotAvatar(client: BotManageClient, bot: Bot, changes: Partial<{ color: string; shape: string }>) {
+export async function saveBotAvatar(client: BotManageClient, bot: Bot, changes: Partial<{ color: string; shape: string; image: string | null }>) {
+  const imageUpdate: { imageKind?: string; image?: string | null } = {}
+  if (changes.image === null) {
+    imageUpdate.imageKind = 'shape'
+    imageUpdate.image = null
+  } else if (typeof changes.image === 'string') {
+    const clean = sanitizeAvatarImage(changes.image)
+    if (!clean) throw new Error('unsupported_media_type')
+    imageUpdate.imageKind = 'image'
+    imageUpdate.image = clean
+  }
   await updateBotCard(client, bot.slug, {
     title: bot.name,
     description: bot.role,
@@ -67,6 +78,7 @@ export async function saveBotAvatar(client: BotManageClient, bot: Bot, changes: 
     sectionName: bot.section,
     color: changes.color ?? bot.avatar?.color,
     shape: changes.shape ?? bot.avatar?.shape,
+    ...imageUpdate,
     hidden: bot.hidden,
   })
 }

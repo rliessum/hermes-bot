@@ -23,7 +23,7 @@ import { SHARED_SETTINGS_MAX_BYTES, SHARED_SETTINGS_PATH, relaySharedSettingsGet
 import { COMPACTION_BODY_MAX_BYTES, applyCompaction, compactionFrom, compressionOfConfig, gaugeFrom, profilesFrom } from './compaction.mjs'
 import {
   MEMORY_BODY_MAX_BYTES, MEMORY_ENTRY_MAX_BYTES, MEMORY_TYPES, ensureStore, filePath, memoryDir, memoryType, parseMemoryFile,
-  removeEntry, searchEntries, summarizeForTurn, upsertEntry,
+  removeEntry, searchEntries, summarizeForTurn, upsertEntry, writeMemoryFile,
 } from './shared-memory.mjs'
 import { listSkillsCatalog, skillToggleBody } from './skills-catalog.mjs'
 import {
@@ -56,10 +56,12 @@ import { resolveCitedFile, workspacesForProfile } from './cite-resolve.mjs'
 import { ensurePreviewImage, ensureVideoPoster } from './video-poster.mjs'
 import { posterRouteDecision, resolveVideoFile, serveVideoFile, videoRouteDecision } from './video-stream.mjs'
 import { createConvCache } from './conv-cache.mjs'
+import { AVATAR_BODY_MAX_BYTES, AVATAR_ID_RE, createAvatarStore } from './avatars.mjs'
 
 const CONFIG = configModule.loadConfig()
 const THUMB_DIR = path.join(CONFIG.dataDir, 'thumbs')
 const convCache = createConvCache(path.join(CONFIG.dataDir, 'conv-cache'))
+const avatarStore = createAvatarStore(path.join(CONFIG.dataDir, 'avatars'))
 const SHARED_MEMORY_DIR = memoryDir(CONFIG.sharedMemory.dir, CONFIG.dataDir)
 void ensureStore(SHARED_MEMORY_DIR).catch(() => {})
 const pagesLibrary = new PagesLibrary(CONFIG.pagesLibraryDir)
@@ -67,6 +69,15 @@ const HOST = '127.0.0.1'
 const PORT = Number(process.env.PORT || 4330)
 const HERMES_ORIGIN = CONFIG.gatewayOrigin
 const HERMES_BROWSER_ORIGIN = CONFIG.browserOrigin
+function isLoopbackGatewayOrigin(value) {
+  try {
+    const host = new URL(value).hostname.replace(/^\[|\]$/g, '').toLowerCase()
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1'
+  } catch {
+    return false
+  }
+}
+const REMOTE_GATEWAY = Boolean(CONFIG.sshHost) || !isLoopbackGatewayOrigin(HERMES_ORIGIN)
 const BROWSER_TURN_COMMAND = browserTurnCommand(CONFIG.browserTurn)
 const CHROME_TEAMS_FILE = process.env.HERMESBOT_CHROME_TEAMS || path.join(os.homedir(), '.config', 'chrome-teams.json')
 // Take over / hand back for a Mac a bot drives over SSH (hermes-plugins/remote-cua): the plugin's own lease.
@@ -77,7 +88,7 @@ const computerPanel = createComputerPanelService({
   enabled: CONFIG.computerPanel.enabled,
   chromeTeamsFile: CHROME_TEAMS_FILE,
   chromeTeams: CONFIG.computerPanel.cdpOrigin ? null : undefined,
-  cdpOrigin: CONFIG.computerPanel.cdpOrigin || process.env.HERMESBOT_COMPUTER_CDP_ORIGIN || '',
+  cdpOrigin: CONFIG.computerPanel.cdpOrigin || '',
   browserTurnCommand: BROWSER_TURN_COMMAND,
 })
 const HERMES_WS_ORIGIN = HERMES_ORIGIN.replace(/^http/, 'ws')
@@ -188,6 +199,7 @@ function json(response, status, body, extraHeaders = {}) {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(data),
     'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
     ...extraHeaders,
   })
   response.end(data)
@@ -201,7 +213,7 @@ function localRequest(request) {
 }
 
 async function handleConvCache(request, response, url) {
-  if (!browserSession(request) && !adoptableCookieHeader(request)) return json(response, 401, { error: 'unauthenticated' })
+  if (!browserSession(request)) return json(response, 401, { error: 'unauthenticated' })
   if (url.pathname === '/api/conv-cache/boot' && request.method === 'GET') {
     return json(response, 200, await convCache.boot(url.searchParams.get('profile') || ''))
   }
@@ -210,6 +222,7 @@ async function handleConvCache(request, response, url) {
     return json(response, replica ? 200 : 404, replica || { error: 'not_found' })
   }
   if (request.method !== 'PUT') return json(response, 405, { error: 'method' })
+  if (!LOCAL_ORIGINS.has(request.headers.origin)) return json(response, 403, { error: 'forbidden_origin' })
   let body
   try {
     body = await bodyJson(request, 8_000_000)
@@ -226,6 +239,48 @@ async function handleConvCache(request, response, url) {
   const save = routes[url.pathname]
   if (!save) return json(response, 404, { error: 'not_found' })
   return json(response, 200, { ok: await save() })
+}
+
+async function handleAvatars(request, response, url) {
+  if (!browserSession(request)) return json(response, 401, { error: 'unauthenticated' })
+  if (url.pathname === '/api/avatars' && request.method === 'GET') {
+    return json(response, 200, { items: await avatarStore.list() })
+  }
+  if (url.pathname === '/api/avatars' && request.method === 'POST') {
+    if (!LOCAL_ORIGINS.has(request.headers.origin)) return json(response, 403, { error: 'forbidden_origin' })
+    let body
+    try {
+      body = await bodyJson(request, AVATAR_BODY_MAX_BYTES)
+    } catch (error) {
+      return json(response, error?.message === 'payload_too_large' ? 413 : 400, { error: 'bad_body' })
+    }
+    const saved = await avatarStore.saveDataUrl(body?.dataUrl)
+    if (saved.error) return json(response, saved.status || 400, { error: saved.error })
+    return json(response, 201, { item: saved.item })
+  }
+  if (url.pathname.startsWith('/api/avatars/')) {
+    const id = url.pathname.slice('/api/avatars/'.length)
+    if (!AVATAR_ID_RE.test(id)) return json(response, 400, { error: 'invalid_avatar_id' })
+    if (request.method === 'GET' || request.method === 'HEAD') {
+      const entry = await avatarStore.read(id)
+      if (!entry) return json(response, 404, { error: 'not_found' })
+      response.writeHead(200, {
+        'Content-Type': entry.mime,
+        'Content-Length': entry.buffer.length,
+        'Cache-Control': 'private, max-age=31536000, immutable',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'",
+      })
+      response.end(request.method === 'HEAD' ? undefined : entry.buffer)
+      return
+    }
+    if (request.method === 'DELETE') {
+      if (!LOCAL_ORIGINS.has(request.headers.origin)) return json(response, 403, { error: 'forbidden_origin' })
+      const removed = await avatarStore.remove(id)
+      return json(response, removed ? 200 : 404, removed ? { ok: true } : { error: 'not_found' })
+    }
+  }
+  return json(response, 405, { error: 'method' })
 }
 
 async function bodyJson(request, limit = 32_768) {
@@ -347,8 +402,9 @@ async function proxyJson(response, upstream) {
     return json(response, 502, { error: 'hermes_unavailable' })
   }
   response.writeHead(upstream.status, {
-    'Content-Type': upstream.headers.get('content-type') || 'application/json; charset=utf-8',
+    'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
   })
   response.end(text)
 }
@@ -373,16 +429,23 @@ async function handleLogin(request, response) {
   }
   const upstream = await passwordLogin(request, { provider, username, password })
   if (!upstream.ok) return proxyJson(response, upstream)
+  let text
+  try {
+    text = await readCappedText(upstream)
+  } catch {
+    await upstream.body?.cancel?.().catch(() => {})
+    return json(response, 502, { error: 'hermes_unavailable' })
+  }
   // Checked: encrypted by the Keychain, never sent back to the interface. Unchecked: whatever was kept is forgotten.
   if (credentialStore) {
     if (body.remember === true) credentialStore.save(JSON.stringify({ provider, username, password }))
     else credentialStore.clear()
   }
   const session = createSession(upstream.headers.getSetCookie?.() || [])
-  const text = await upstream.text()
   response.writeHead(upstream.status, {
-    'Content-Type': upstream.headers.get('content-type') || 'application/json; charset=utf-8',
+    'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
     'Set-Cookie': sessionCookie(session),
   })
   response.end(text)
@@ -434,17 +497,16 @@ async function handleRestore(request, response) {
 
 async function handleLogout(request, response) {
   if (!LOCAL_ORIGINS.has(request.headers.origin)) return json(response, 403, { error: 'forbidden_origin' })
+  const session = browserSession(request)
+  if (!session) return json(response, 401, { error: 'unauthenticated' })
   await postVaultLogout(BROWSER_VAULT_ORIGIN, vaultToken()).catch(() => {})
   credentialStore?.clear()
-  const session = browserSession(request)
   // A session without a password has nothing to close on the Hermes side.
-  if (session?.kind !== 'local') {
+  if (session.kind !== 'local') {
     await hermesFetch(request, '/auth/logout', { method: 'POST' }).then((upstream) => upstream.body?.cancel()).catch(() => {})
   }
-  if (session) {
-    sessions.delete(session.id)
-    persistSessions()
-  }
+  sessions.delete(session.id)
+  persistSessions()
   return json(response, 200, { ok: true }, { 'Set-Cookie': `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0` })
 }
 
@@ -627,7 +689,8 @@ async function handleSharedMemory(request, response, url) {
   if (request.method === 'PUT' && parts.length === 1) {
     const body = await bodyJson(request, MEMORY_BODY_MAX_BYTES)
     const content = typeof body.text === 'string' ? body.text : ''
-    await writeFile(file, content, 'utf8')
+    if (Buffer.byteLength(content, 'utf8') > MEMORY_BODY_MAX_BYTES) return json(response, 413, { error: 'payload_too_large' })
+    await writeMemoryFile(file, content)
     return json(response, 200, parseMemoryFile(content, type))
   }
   if (parts[1] === 'entries' && request.method === 'POST') {
@@ -645,14 +708,15 @@ async function handleSharedMemory(request, response, url) {
     if (!entry.title) return json(response, 400, { error: 'invalid_entry' })
     if (!entry.id) entry.id = entry.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 80)
     const next = upsertEntry(text, entry)
-    await writeFile(file, next, 'utf8')
+    if (Buffer.byteLength(next, 'utf8') > MEMORY_BODY_MAX_BYTES) return json(response, 413, { error: 'payload_too_large' })
+    await writeMemoryFile(file, next)
     return json(response, 200, parseMemoryFile(next, type))
   }
   if (parts[1] === 'entries' && parts[2] && request.method === 'DELETE') {
     let text = ''
     try { text = await readFile(file, 'utf8') } catch { text = '' }
     const next = removeEntry(text, parts[2])
-    await writeFile(file, next, 'utf8')
+    await writeMemoryFile(file, next)
     return json(response, 200, parseMemoryFile(next, type))
   }
   return json(response, 404, { error: 'not_found' })
@@ -956,7 +1020,7 @@ async function mintSocketTicket(request, profile) {
 }
 
 // Bot `MEDIA:/path` media. The files are on the gateway's machine: it reads them, with the
-// Hermes session kept here. Must stay identical to PLAYABLE in src/lib/media.ts.
+// Hermes session kept here.
 const MEDIA_TYPES = {
   png: ['image', 'image/png'], jpg: ['image', 'image/jpeg'], jpeg: ['image', 'image/jpeg'],
   gif: ['image', 'image/gif'], webp: ['image', 'image/webp'], bmp: ['image', 'image/bmp'], heic: ['image', 'image/heic'], heif: ['image', 'image/heif'],
@@ -994,12 +1058,14 @@ function locateTypes() {
   return { ...contentTypes('image'), ...contentTypes('video'), ...contentTypes('audio'), pdf: 'application/pdf' }
 }
 
-function openCited(file, profile, kind) {
+function openCited(file, profile, kind, { allowRemoteFallback = true } = {}) {
+  if (REMOTE_GATEWAY) return Promise.resolve({ ok: false, status: 404, error: 'media_not_found' })
   return resolveCitedFile(file, {
     roots: CONFIG.videoRoots,
     home: os.homedir(),
     workspaces: workspacesForProfile(profile, { hermesHome: CONFIG.hermesHome, home: os.homedir() }),
     types: contentTypes(kind),
+    allowRemoteFallback,
   })
 }
 
@@ -1011,7 +1077,7 @@ function mediaRequest(url) {
   return { profile: target.profile, file: target.file, kind: type[0], contentType: type[1] }
 }
 
-// Documents opened in a tab next to the chat. Must stay identical to the formats in `src/lib/media.ts`.
+// Documents opened in a tab next to the chat.
 // Plain text (`txt`, `log`): a coding agent's prompt or log, opened from the Subagents panel, shown as text.
 const DOCUMENT_TYPES = {
   pdf: 'application/pdf',
@@ -1038,13 +1104,14 @@ function documentRequest(url) {
 }
 
 async function handleMedia(request, response, url) {
+  const session = browserSession(request)
+  if (!session) return json(response, 401, { error: 'unauthenticated' })
   const target = mediaRequest(url)
   if (target.error) return json(response, target.status, { error: target.error })
-  if (!browserSession(request) && !adoptableCookieHeader(request)) return json(response, 401, { error: 'unauthenticated' })
   // Video is read here when the file is on this machine. Another Mac relays it; it never opens a local path.
-  if (target.kind === 'video') return serveOrRelayVideo(request, response, target)
+  if (target.kind === 'video') return serveOrRelayVideo(request, response, target, session)
   if (target.kind === 'image') {
-    const opened = await openCited(target.file, target.profile, 'image')
+    const opened = await openCited(target.file, target.profile, 'image', { allowRemoteFallback: session.kind !== 'local' })
     if (opened.ok) {
       const preview = await ensurePreviewImage(opened.file, opened, { cacheDir: THUMB_DIR, contentType: opened.contentType })
       if (preview.ok) return serveVideoFile(request, response, { file: preview.file, size: preview.size, contentType: preview.contentType })
@@ -1063,11 +1130,12 @@ async function handleMedia(request, response, url) {
 
 // Same session as `/api/media`. A video that is not on this disk is streamed from the gateway.
 async function handleVideo(request, response, url) {
+  const session = browserSession(request)
+  if (!session) return json(response, 401, { error: 'unauthenticated' })
   const target = mediaRequest(url)
   if (target.error) return json(response, target.status, { error: target.error })
   if (target.kind !== 'video') return json(response, 415, { error: 'unsupported_media' })
-  if (!browserSession(request) && !adoptableCookieHeader(request)) return json(response, 401, { error: 'unauthenticated' })
-  return serveOrRelayVideo(request, response, target)
+  return serveOrRelayVideo(request, response, target, session)
 }
 
 const STREAMED_EXTENSIONS = new Set(['mp4', 'm4v', 'mov', 'webm', 'mp3', 'm4a', 'wav', 'ogg', 'opus', 'flac'])
@@ -1081,11 +1149,12 @@ async function gatewayHead(request, route, profile, file) {
 
 /** One JPEG of a video that is on this machine. A file that is not here is 404: the player uses its own frame. */
 async function handleVideoPoster(request, response, url) {
+  const session = browserSession(request)
+  if (!session) return json(response, 401, { error: 'unauthenticated' })
   const target = mediaRequest(url)
   if (target.error) return json(response, target.status, { error: target.error })
   if (target.kind !== 'video') return json(response, 415, { error: 'unsupported_media' })
-  if (!browserSession(request) && !adoptableCookieHeader(request)) return json(response, 401, { error: 'unauthenticated' })
-  const opened = await openCited(target.file, target.profile, 'video')
+  const opened = await openCited(target.file, target.profile, 'video', { allowRemoteFallback: session.kind !== 'local' })
   const decision = posterRouteDecision({ authed: true, opened })
   if (decision.action === 'relay') {
     return relayFile(request, response, { ...target, contentType: 'image/jpeg' }, '/api/files/poster', {
@@ -1102,6 +1171,9 @@ async function handleVideoPoster(request, response, url) {
     'Content-Length': String(body.length),
     'Cache-Control': 'private, max-age=86400',
     'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox; frame-ancestors 'none'",
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Referrer-Policy': 'no-referrer',
   }
   if (poster.duration) headers['X-Video-Duration'] = String(poster.duration)
   response.writeHead(200, headers)
@@ -1115,11 +1187,12 @@ async function handleVideoPoster(request, response, url) {
  * local file is checked with a gateway HEAD, never downloaded.
  */
 async function handleMediaLocate(request, response, url) {
+  const session = browserSession(request)
+  if (!session) return json(response, 401, { error: 'unauthenticated' })
   const profile = url.searchParams.get('profile') || ''
   const name = url.searchParams.get('name') || ''
   if (!MEDIA_PROFILE.test(profile)) return json(response, 400, { error: 'invalid_profile' })
   if (!isLocateName(name)) return json(response, 400, { error: 'invalid_path' })
-  if (!browserSession(request) && !adoptableCookieHeader(request)) return json(response, 401, { error: 'unauthenticated' })
   const hints = url.searchParams.getAll('hint').filter((hint) => hint.length <= 4096).slice(0, 32)
   let workspace = ''
   try {
@@ -1135,8 +1208,8 @@ async function handleMediaLocate(request, response, url) {
   const candidates = locateCandidates(name, hints, workspace)
   for (const candidate of candidates) {
     if (LOCAL_VIDEO_EXTENSIONS.has(extension)) {
-      const opened = await resolveVideoFile(candidate, CONFIG.videoRoots)
-      const step = locateStep(opened)
+      const opened = REMOTE_GATEWAY ? null : await resolveVideoFile(candidate, CONFIG.videoRoots, { allowRemoteFallback: session.kind !== 'local' })
+      const step = locateStep(opened, { remote: REMOTE_GATEWAY })
       if (step.action === 'use') return json(response, 200, { path: candidate, state: 'ok' })
       if (step.action === 'stop') return json(response, 200, { path: candidate, state: step.state })
     }
@@ -1152,23 +1225,26 @@ async function handleMediaLocate(request, response, url) {
     if (step.action === 'stop') return json(response, 200, { path: candidate, state: step.state })
   }
   // Nothing in the turn or the workspace: one unique file of this name inside the allowlist.
-  const workspaces = []
-  if (workspace.startsWith('/') || workspace.startsWith('~/')) workspaces.push(workspace)
-  for (const dir of workspacesForProfile(profile, { hermesHome: CONFIG.hermesHome, home: os.homedir() })) {
-    if (!workspaces.includes(dir)) workspaces.push(dir)
+  if (!REMOTE_GATEWAY) {
+    const workspaces = []
+    if (workspace.startsWith('/') || workspace.startsWith('~/')) workspaces.push(workspace)
+    for (const dir of workspacesForProfile(profile, { hermesHome: CONFIG.hermesHome, home: os.homedir() })) {
+      if (!workspaces.includes(dir)) workspaces.push(dir)
+    }
+    const opened = await resolveCitedFile(name, {
+      roots: CONFIG.videoRoots,
+      home: os.homedir(),
+      workspaces,
+      types: locateTypes(),
+      allowRemoteFallback: session.kind !== 'local',
+    })
+    if (opened.ok) return json(response, 200, { path: opened.file, state: 'ok' })
   }
-  const opened = await resolveCitedFile(name, {
-    roots: CONFIG.videoRoots,
-    home: os.homedir(),
-    workspaces,
-    types: locateTypes(),
-  })
-  if (opened.ok) return json(response, 200, { path: opened.file, state: 'ok' })
   return json(response, 200, { path: '', state: 'not_found' })
 }
 
-async function serveOrRelayVideo(request, response, target) {
-  const opened = await openCited(target.file, target.profile, 'video')
+async function serveOrRelayVideo(request, response, target, session = browserSession(request)) {
+  const opened = await openCited(target.file, target.profile, 'video', { allowRemoteFallback: session?.kind !== 'local' })
   const decision = videoRouteDecision({ authed: true, opened })
   if (decision.action === 'serve') return serveVideoFile(request, response, opened)
   if (decision.action === 'relay') {
@@ -1533,6 +1609,7 @@ const CONTENT_SECURITY_POLICY = [
   `connect-src 'self' ws://${HOST}:${PORT} ws://localhost:${PORT}`,
   "object-src 'none'",
   "base-uri 'none'",
+  "form-action 'none'",
   "frame-ancestors 'none'",
 ].join('; ')
 
@@ -1618,17 +1695,33 @@ async function handleComputerPanelStream(request, response, url) {
   if (!computerPanel.enabled) return json(response, 404, { error: 'not_found' })
   const slug = computerPanelSlug(url)
   if (!slug) return json(response, 400, { error: 'invalid_request' })
+  const buffered = []
+  let ready = false
+  const streamSink = {
+    write(chunk) {
+      if (ready) return response.write(chunk)
+      buffered.push(chunk)
+      return true
+    },
+  }
+  let detach = () => {}
+  try {
+    ({ detach } = await computerPanel.attachStream(slug, streamSink))
+  } catch (error) {
+    return handleComputerPanelError(response, error)
+  }
+  if (response.destroyed || response.writableEnded) {
+    detach()
+    return
+  }
   response.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
   })
-  let detach = () => {}
-  try {
-    ({ detach } = await computerPanel.attachStream(slug, response))
-  } catch (error) {
-    return handleComputerPanelError(response, error)
-  }
+  ready = true
+  for (const chunk of buffered) response.write(chunk)
+  buffered.length = 0
   const heartbeat = setInterval(() => response.write(': keepalive\n\n'), 20_000)
   heartbeat.unref()
   response.on('close', () => {
@@ -1721,8 +1814,18 @@ async function handleChannelStatus(request, response, url) {
   try {
     const envPath = profileEnvPath(CONFIG.hermesHome, profile)
     const upstream = await hermesFetch(request, `/api/fs/read-text?${new URLSearchParams({ path: envPath, profile })}`)
-    const text = upstream.ok ? await upstream.text() : ''
-    await upstream.body?.cancel?.().catch(() => {})
+    let text = ''
+    if (upstream.ok) {
+      const raw = await readCappedText(upstream, 256_000)
+      try {
+        const parsed = JSON.parse(raw)
+        text = typeof parsed?.text === 'string' ? parsed.text : raw
+      } catch {
+        text = raw
+      }
+    } else {
+      await upstream.body?.cancel?.().catch(() => {})
+    }
     const keys = [...envKeysPresent(text)]
     const { platforms, snippet } = channelStatusFromKeys(keys)
     return json(response, 200, { profile, platforms, snippet })
@@ -1800,6 +1903,7 @@ async function handlePushEnqueue(request, response) {
 
 async function handleUiLayout(request, response) {
   if (request.method === 'GET') return json(response, 200, loadUiLayout(CONFIG.dataDir))
+  if (request.method !== 'PUT') return json(response, 405, { error: 'method_not_allowed' })
   if (!browserSession(request)) return json(response, 401, { error: 'unauthenticated' })
   if (!LOCAL_ORIGINS.has(request.headers.origin)) return json(response, 403, { error: 'forbidden_origin' })
   const body = await bodyJson(request, 32_768)
@@ -1969,6 +2073,9 @@ const server = http.createServer(async (request, response) => {
     }
     if (url.pathname.startsWith('/api/conv-cache')) {
       return await handleConvCache(request, response, url)
+    }
+    if (url.pathname === '/api/avatars' || url.pathname.startsWith('/api/avatars/')) {
+      return await handleAvatars(request, response, url)
     }
     if (url.pathname === '/api/video/poster' && (request.method === 'GET' || request.method === 'HEAD')) {
       return await handleVideoPoster(request, response, url)

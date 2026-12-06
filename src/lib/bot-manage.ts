@@ -31,6 +31,8 @@ export interface BotCard {
   sectionName?: string | null
   shape?: string
   color?: string
+  imageKind?: string
+  image?: string | null
   hidden?: boolean
   /** Creation time in milliseconds. */
   created?: number
@@ -126,7 +128,11 @@ export const botCard = (meta: Pick<ProfileMeta, 'uiMeta'>): BotCard => ({ ...asO
 
 /** Changes some fields of the card and keeps all the others, those of other apps included. */
 export function updateBotCard(client: Client, slug: string, changes: BotCard) {
-  return writeUiMeta(client, slug, (meta) => ({ [BOT_CARD_KEY]: { ...botCard(meta), ...changes } }))
+  return writeUiMeta(client, slug, (meta) => {
+    const next: BotCard = { ...botCard(meta), ...changes }
+    if (changes.image === null) delete next.image
+    return { [BOT_CARD_KEY]: next }
+  })
 }
 
 /** Display name only: the profile, its folder and its slug stay as they are. */

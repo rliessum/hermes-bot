@@ -5,6 +5,7 @@ import { BotAvatar, avatarColor, statusLabel } from './BotAvatar'
 import { useAppConfig } from '../lib/app-config'
 import { useSettings } from '../lib/settings'
 import { backgroundSummary, effectiveStatus } from '../lib/background'
+import { sanitizeAvatarImage } from '../lib/avatar-image'
 
 /** `standby`: no turn, but subagents or background processes still run. Calm and static, never animated. */
 export type AvatarPhase = 'working' | 'standby' | 'done' | 'idle'
@@ -47,14 +48,15 @@ export function LiveAvatar({ bot, size = 36, showStatus = false }: LiveAvatarPro
   const [failedSource, setFailedSource] = useState('')
   const reducedMotion = useReducedMotion()
   const { animatedBots } = useAppConfig()
+  const hasCustomImage = Boolean(sanitizeAvatarImage(bot.avatar?.image))
   const source = `/animations/${bot.slug}-${phase}.webp`
-  const animated = (phase === 'working' || phase === 'done') && !reducedMotion && animatedBots.includes(bot.slug) && failedSource !== source
+  const animated = !hasCustomImage && (phase === 'working' || phase === 'done') && !reducedMotion && animatedBots.includes(bot.slug) && failedSource !== source
   const color = avatarColor(bot)
   // A black halo would look like a botched shadow: black/white bots take the accent color.
   const glow = color === 'var(--avatar-contrast)' || color === '#000000' ? 'var(--accent)' : color
   const style = { width: size, height: size, '--avatar-color': color, '--avatar-glow': glow } as CSSProperties
   return (
-    <span className={`live-avatar is-${phase} ${animated ? 'is-animated' : ''}`} style={style} title={phase === 'standby' ? backgroundSummary(bot.background) : undefined}>
+    <span className={`live-avatar is-${phase} ${animated ? 'is-animated' : ''} ${hasCustomImage ? 'has-custom-image' : ''}`} style={style} title={phase === 'standby' ? backgroundSummary(bot.background) : undefined}>
       {phase === 'working' && <span className="live-avatar-halo" aria-hidden="true" />}
       {animated ? (
         <img

@@ -9,6 +9,7 @@ import {
 } from './bot-create'
 import { BotManageError, updateBotCard } from './bot-manage'
 import { saveBotProfile } from './bot-profile'
+import { sanitizeAvatarImage } from './avatar-image'
 
 export interface ImportedTemplate {
   soul: string
@@ -55,7 +56,8 @@ function cardLook(card: Record<string, unknown> | undefined, draft: BotDraft) {
   const color = typeof card?.color === 'string' ? card.color : draft.color
   const shape = typeof card?.shape === 'string' ? card.shape : draft.shape
   const title = typeof card?.title === 'string' && card.title.trim() ? card.title.trim() : draft.title
-  return { color, shape, title }
+  const image = card?.imageKind === 'shape' ? undefined : sanitizeAvatarImage(card?.image ?? draft.image)
+  return { color, shape, title, image }
 }
 
 /** Create the Hermes profile, card, SOUL and toolsets after explicit confirmation. */
@@ -83,7 +85,8 @@ export async function createBotFromTemplate(
       title: look.title || draft.title,
       shape: look.shape,
       color: look.color,
-      imageKind: 'shape',
+      imageKind: look.image ? 'image' : 'shape',
+      ...(look.image ? { image: look.image } : {}),
       created: Date.now(),
     })
   } catch (error) {

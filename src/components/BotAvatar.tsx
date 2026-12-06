@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Bot, BotStatus } from '../types'
 import { getAppConfig } from '../lib/app-config'
 import { effectiveStatus } from '../lib/background'
+import { sanitizeAvatarImage } from '../lib/avatar-image'
 import { i18n } from '../i18n'
 
 const colors = ['#7A63C9', '#E8833A', '#3FA66B', '#D9483B', '#3B82C4', '#7B8794', '#C9559A', '#2BA6A0', '#E0A526', '#9A6B4F', '#2F4858']
@@ -72,21 +74,30 @@ export function statusLabel(status: BotStatus) {
 
 export function BotAvatar({ bot, size = 36, showStatus = false }: { bot: Bot; size?: number; showStatus?: boolean }) {
   useTranslation() // re-render when the language changes: the label below comes from the global instance
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const shape = avatarShape(bot)
   const color = avatarColor(bot)
   const eyeColor = color === '#000000' || color === 'var(--avatar-contrast)' ? 'var(--avatar-on-contrast)' : '#17181b'
   const status = effectiveStatus(bot)
   const busy = status === 'thinking' || status === 'working'
+  const imageSrc = sanitizeAvatarImage(bot.avatar?.image)
+  const showImage = Boolean(imageSrc && failedSrc !== imageSrc)
 
   return (
     <span
-      className={`bot-avatar is-${status} ${busy ? 'is-busy' : ''}`}
+      className={`bot-avatar is-${status} ${busy ? 'is-busy' : ''} ${showImage ? 'has-image' : ''}`}
       style={{ width: size, height: size, '--avatar-color': color } as React.CSSProperties}
       role="img"
       aria-label={`${bot.name}, ${statusLabel(status)}`}
     >
-      {bot.avatar?.image ? (
-        <img className="bot-avatar-image" src={bot.avatar.image} alt="" />
+      {showImage ? (
+        <img
+          className="bot-avatar-image"
+          src={imageSrc}
+          alt=""
+          draggable={false}
+          onError={() => setFailedSrc(imageSrc!)}
+        />
       ) : (
         <svg viewBox="0 0 40 40" width={size} height={size} aria-hidden="true">
           <g fill={color}><Shape shape={shape} /></g>

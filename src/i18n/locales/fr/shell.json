@@ -145,7 +145,28 @@
     "confirmHint": "Confirme pour écrire dans Hermes.",
     "export": "Exporter le gabarit",
     "back": "Modifier encore",
+    "cancel": "Annuler",
+    "review": "Voir les changements",
+    "save": "Enregistrer",
+    "saving": "Enregistrement…",
     "saved": "Fiche du bot enregistrée."
+  },
+  "avatarPicker": {
+    "label": "Image personnalisée",
+    "upload": "Importer une image…",
+    "uploading": "Traitement…",
+    "fileInput": "Importer une image d’avatar personnalisée",
+    "useShape": "Utiliser la forme",
+    "library": "Avatars importés",
+    "option": "Avatar importé {{index}}",
+    "deleteOption": "Supprimer l’avatar importé {{index}}",
+    "errors": {
+      "avatar_file_too_large": "L’image est trop lourde (10 Mo max).",
+      "avatar_unsupported_format": "Utilise une image PNG, JPEG, WebP ou GIF. Les fichiers SVG sont refusés.",
+      "avatar_decode_failed": "Impossible de lire ce fichier image.",
+      "avatar_encode_too_large": "L’image compressée reste trop lourde pour un avatar.",
+      "upload_failed": "Impossible d’enregistrer l’image d’avatar."
+    }
   },
   "botImport": {
     "title": "Importer un bot",
