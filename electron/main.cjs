@@ -192,12 +192,26 @@ function fetchVaultToken() {
   })
 }
 
+function isLoopbackOrigin(value) {
+  try {
+    const host = new URL(value).hostname.replace(/^\[|\]$/g, '').toLowerCase()
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1'
+  } catch {
+    return false
+  }
+}
+
 async function ensureHermes() {
   if (await hermesReady()) return
-  if (!SSH_HOST) {
-    // Brief retry in case macOS Local Network privacy or DNS settles right after launch.
-    await new Promise((resolve) => setTimeout(resolve, 600))
-    if (await hermesReady()) return
+  if (SSH_HOST) {
+    await openHermesTunnel()
+    return
+  }
+  if (!isLoopbackOrigin(HERMES_ORIGIN)) {
+    // Do not quit before the window opens for a remote gateway: macOS Local Network privacy prompts
+    // or brief LAN/VPN delays would otherwise kill the app before the user can allow access or reconnect.
+    console.error(`Hermes remote gateway ${HERMES_ORIGIN} not ready at launch; opening window to allow reconnect`)
+    return
   }
   await openHermesTunnel()
 }
