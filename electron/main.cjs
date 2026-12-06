@@ -128,8 +128,15 @@ function hermesReady() {
       resolve(false)
       return
     }
-    request.on('error', () => resolve(false))
-    request.on('timeout', () => { request.destroy(); resolve(false) })
+    request.on('error', (error) => {
+      console.error(`hermesReady(${HERMES_ORIGIN}) failed: ${error?.code || error?.message || error}`)
+      resolve(false)
+    })
+    request.on('timeout', () => {
+      console.error(`hermesReady(${HERMES_ORIGIN}) timed out`)
+      request.destroy()
+      resolve(false)
+    })
   })
 }
 
@@ -186,7 +193,13 @@ function fetchVaultToken() {
 }
 
 async function ensureHermes() {
-  if (!(await hermesReady())) await openHermesTunnel()
+  if (await hermesReady()) return
+  if (!SSH_HOST) {
+    // Brief retry in case macOS Local Network privacy or DNS settles right after launch.
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    if (await hermesReady()) return
+  }
+  await openHermesTunnel()
 }
 
 function stopHermesTunnel() {

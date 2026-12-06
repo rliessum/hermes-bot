@@ -66,6 +66,7 @@ module.exports = {
     extraResources: fs.existsSync(dictationHelper) ? [{ from: dictationHelper, to: 'hermesbot-dictation' }] : [],
     // What macOS shows when it asks for the microphone and for speech recognition (dictation).
     extendInfo: {
+      NSLocalNetworkUsageDescription: 'HermesBot connects to your Hermes gateway and local model servers on the local network.',
       NSMicrophoneUsageDescription: 'HermesBot listens to the microphone only while you dictate a message.',
       NSSpeechRecognitionUsageDescription: 'HermesBot turns what you dictate into text with the speech recognition of macOS.',
     },
