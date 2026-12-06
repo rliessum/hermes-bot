@@ -13,6 +13,7 @@ const LANGUAGE = /^[a-z]{2,3}(?:-[A-Z]{2})?$/
 const ERROR_CODE = /^error_[a-z_]+$/
 const MAX_ID = 2_147_483_647
 const MAX_TEXT = 4_000
+const MAX_PENDING = 32
 const MAX_VOICE_ID = 200
 const MAX_VOICE_NAME = 100
 const MAX_VOICES = 300
@@ -70,7 +71,7 @@ function sayLine(utterance) {
   if (!utterance || typeof utterance !== 'object') return null
   const { id, text, voice, language, rate } = utterance
   if (!validId(id)) return null
-  if (typeof text !== 'string' || text.length < 1 || text.length > MAX_TEXT) return null
+  if (typeof text !== 'string' || text.length < 1 || text.length > MAX_TEXT || !text.trim()) return null
   if (voice !== undefined && (typeof voice !== 'string' || voice.length < 1 || voice.length > MAX_VOICE_ID)) return null
   if (typeof language !== 'string' || !LANGUAGE.test(language)) return null
   if (rate !== undefined && (typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0.5 || rate > 2)) return null
@@ -108,6 +109,8 @@ function createSpeech({ helperPath, onEvent, spawnImpl = spawn, exists = (file) 
   const pending = new Set()
   let idleTimer = null
   let settleTimer = null
+  let voicesPromise = null
+  let voicesProbe = null
 
   const available = () => Boolean(helperPath) && exists(helperPath)
   const emit = (event) => { try { onEvent(event) } catch { /* the page is gone */ } }
@@ -186,7 +189,7 @@ function createSpeech({ helperPath, onEvent, spawnImpl = spawn, exists = (file) 
   /** Queues an utterance. True when the helper accepted the line. */
   function say(utterance) {
     const line = sayLine(utterance)
-    if (!line || !available() || pending.has(line.id)) return false
+    if (!line || !available() || pending.size >= MAX_PENDING || pending.has(line.id)) return false
     const target = child ?? spawnHelper()
     if (!target || !target.stdin.writable) return false
     clearTimeout(idleTimer)
@@ -218,25 +221,44 @@ function createSpeech({ helperPath, onEvent, spawnImpl = spawn, exists = (file) 
 
   const isSpeaking = () => pending.size > 0
 
-  /** The voices installed on this Mac, checked; [] on any failure. */
+  /** The voices installed on this Mac, checked; [] on any failure. Concurrent calls share one probe. */
   function voices() {
     if (!available()) return Promise.resolve([])
-    return new Promise((resolve) => {
+    if (voicesPromise) return voicesPromise
+    let clearInFlight = false
+    voicesPromise = new Promise((resolve) => {
       let probe
       try {
         probe = spawnImpl(helperPath, ['voices'], { stdio: ['ignore', 'pipe', 'ignore'], env: HELPER_ENV })
       } catch {
+        clearInFlight = true
         resolve([])
         return
       }
+      voicesProbe = probe
+      let settled = false
       let answer = null
-      const timer = setTimeout(() => { try { probe.kill('SIGKILL') } catch { /* gone */ } }, VOICES_TIMEOUT_MS)
+      const finishProbe = (result) => {
+        if (settled) return
+        settled = true
+        if (voicesProbe === probe) voicesProbe = null
+        voicesPromise = null
+        clearTimeout(timer)
+        resolve(result)
+      }
+      const timer = setTimeout(() => {
+        answer = null
+        try { probe.kill('SIGKILL') } catch { /* gone */ }
+        finishProbe([])
+      }, VOICES_TIMEOUT_MS)
+      timer.unref?.()
       probe.stdout.setEncoding('utf8')
       probe.stdout.on('data', lineReader((line) => { answer ??= parseVoices(line) }))
-      const done = () => { clearTimeout(timer); resolve(answer ?? []) }
-      probe.on('error', done)
-      probe.on('close', (code) => { clearTimeout(timer); resolve(code === 0 && answer ? answer : []) })
+      probe.on('error', () => finishProbe([]))
+      probe.on('close', (code) => finishProbe(code === 0 && answer ? answer : []))
     })
+    if (clearInFlight) voicesPromise = null
+    return voicesPromise
   }
 
   /** The app quits or the window is gone: nothing more is said, nothing is reported. */
@@ -245,6 +267,12 @@ function createSpeech({ helperPath, onEvent, spawnImpl = spawn, exists = (file) 
     clearTimeout(settleTimer)
     idleTimer = settleTimer = null
     pending.clear()
+    if (voicesProbe) {
+      const activeProbe = voicesProbe
+      voicesProbe = null
+      voicesPromise = null
+      try { activeProbe.kill('SIGKILL') } catch { /* gone */ }
+    }
     if (!child) return
     const current = child
     child = null
@@ -254,4 +282,4 @@ function createSpeech({ helperPath, onEvent, spawnImpl = spawn, exists = (file) 
   return { say, stop, voices, isSpeaking, dispose }
 }
 
-module.exports = { createSpeech, maySay, parseEvent, sayLine, parseVoices }
+module.exports = { createSpeech, maySay, parseEvent, sayLine, parseVoices, MAX_PENDING }

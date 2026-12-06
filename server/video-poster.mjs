@@ -6,8 +6,19 @@ import { accessSync, constants, copyFileSync, mkdirSync, readFileSync, renameSyn
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { childEnv } from './child-env.mjs'
 
 const TOOL_TIMEOUT_MS = 12_000
+const VIDEO_DEMUXERS = {
+  mp4: 'mov,mp4,m4a,3gp,3g2,mj2',
+  mov: 'mov,mp4,m4a,3gp,3g2,mj2',
+  m4v: 'mov,mp4,m4a,3gp,3g2,mj2',
+  webm: 'matroska,webm',
+}
+
+export function videoDemuxer(file) {
+  return VIDEO_DEMUXERS[path.extname(String(file || '')).slice(1).toLowerCase()] || ''
+}
 
 export function findBinary(name, env = process.env) {
   const candidates = [`/opt/homebrew/bin/${name}`, `/usr/local/bin/${name}`]
@@ -35,7 +46,7 @@ function run(command, args, timeoutMs) {
     }
     let child
     try {
-      child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+      child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], env: childEnv() })
     } catch (error) {
       finish({ code: -1, out: '', error: error?.code || 'spawn' })
       return
@@ -87,21 +98,26 @@ export function posterSeek(duration) {
   return Math.min(1, duration * 0.1)
 }
 
-async function probeDuration(ffprobe, file, exec) {
-  if (!ffprobe) return null
-  const result = await exec(ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file], 4000)
+async function probeDuration(ffprobe, file, demuxer, exec) {
+  if (!ffprobe || !demuxer) return null
+  const result = await exec(ffprobe, [
+    '-v', 'error', '-protocol_whitelist', 'file', '-f', demuxer,
+    '-show_entries', 'format=duration', '-of', 'csv=p=0', file,
+  ], 4000)
   const duration = Number(String(result.out || '').trim())
   return Number.isFinite(duration) && duration > 0 ? duration : null
 }
 
-async function grabFrame(ffmpeg, file, seek, dest, exec) {
+async function grabFrame(ffmpeg, file, demuxer, seek, dest, exec) {
   const result = await exec(ffmpeg, [
-    '-y', '-ss', String(seek), '-i', file, '-frames:v', '1', '-an', '-vf', 'scale=640:-2', '-q:v', '3', dest,
+    '-y', '-protocol_whitelist', 'file', '-f', demuxer,
+    '-ss', String(seek), '-i', file, '-frames:v', '1', '-an', '-vf', 'scale=640:-2', '-q:v', '3', dest,
   ], TOOL_TIMEOUT_MS)
   if (result.code === 0) return true
   if (seek === 0) return false
   const retry = await exec(ffmpeg, [
-    '-y', '-ss', '0', '-i', file, '-frames:v', '1', '-an', '-vf', 'scale=640:-2', '-q:v', '3', dest,
+    '-y', '-protocol_whitelist', 'file', '-f', demuxer,
+    '-ss', '0', '-i', file, '-frames:v', '1', '-an', '-vf', 'scale=640:-2', '-q:v', '3', dest,
   ], TOOL_TIMEOUT_MS)
   return retry.code === 0
 }
@@ -117,6 +133,8 @@ export async function ensureVideoPoster(file, { size, mtimeMs } = {}, {
   exec = run,
 } = {}) {
   if (!cacheDir) return { ok: false, reason: 'no_cache' }
+  const demuxer = videoDemuxer(file)
+  if (!demuxer) return { ok: false, reason: 'unsupported_format' }
   let info = { size, mtimeMs }
   if (!Number.isFinite(info.size) || !Number.isFinite(info.mtimeMs)) {
     try {
@@ -137,11 +155,11 @@ export async function ensureVideoPoster(file, { size, mtimeMs } = {}, {
     // Generate below.
   }
   if (!ffmpeg) return { ok: false, reason: 'no_ffmpeg' }
-  const duration = await probeDuration(ffprobe, file, exec)
+  const duration = await probeDuration(ffprobe, file, demuxer, exec)
   const dir = await mkdtemp(path.join(os.tmpdir(), 'hermesbot-poster-'))
   const dest = path.join(dir, 'frame.jpg')
   try {
-    const grabbed = await grabFrame(ffmpeg, file, posterSeek(duration), dest, exec)
+    const grabbed = await grabFrame(ffmpeg, file, demuxer, posterSeek(duration), dest, exec)
     if (!grabbed) return { ok: false, reason: 'ffmpeg_failed' }
     const written = statSync(dest)
     if (!written.isFile() || written.size < 32) return { ok: false, reason: 'ffmpeg_failed' }
@@ -189,7 +207,10 @@ export async function ensurePreviewImage(file, { size, mtimeMs, contentType } = 
       wrote = result.code === 0
     }
     if (!wrote && ffmpeg) {
-      const result = await exec(ffmpeg, ['-y', '-i', file, '-frames:v', '1', '-vf', 'scale=1600:-2', '-q:v', '3', dest], TOOL_TIMEOUT_MS)
+      const result = await exec(ffmpeg, [
+        '-y', '-protocol_whitelist', 'file', '-f', 'mov,mp4,m4a,3gp,3g2,mj2',
+        '-i', file, '-frames:v', '1', '-vf', 'scale=1600:-2', '-q:v', '3', dest,
+      ], TOOL_TIMEOUT_MS)
       wrote = result.code === 0
     }
     if (!wrote) return { ok: false, reason: 'no_converter' }

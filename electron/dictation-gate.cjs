@@ -105,9 +105,12 @@ function createDictationGate({ now = Date.now } = {}) {
       conversationUntil = 0
       speechCredit = false
     },
-    /** The native voice finished (or failed) an utterance: the next hands-free listen may follow. */
-    noteSpeechEnd() {
-      if (conversationUntil) speechCredit = true
+    /** The native voice finished an uninterrupted utterance: the next hands-free listen may follow. */
+    noteSpeechEnd(event) {
+      if (event !== undefined && (!event || event.type !== 'end' || event.interrupted !== false)) return false
+      if (!conversationUntil) return false
+      speechCredit = true
+      return true
     },
     /**
      * In an open conversation, window in front: a token for one `prepare` without a gesture, armed by

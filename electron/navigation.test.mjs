@@ -8,10 +8,16 @@ const main = (url) => allowsNavigation(url, { isMainFrame: true, origin: ORIGIN 
 const frame = (url) => allowsNavigation(url, { isMainFrame: false, origin: ORIGIN })
 
 describe('navigation guard', () => {
-  it('keeps the main frame on this app', () => {
+  it('keeps the main frame on this app and rejects /api/ routes', () => {
     expect(main(`${ORIGIN}/`)).toBe(true)
     expect(main(`${ORIGIN}/index.html`)).toBe(true)
-    expect(main(`${ORIGIN}/api/document?profile=a&path=%2Fx.pdf`)).toBe(true)
+    expect(main(`${ORIGIN}/api/document?profile=a&path=%2Fx.pdf`)).toBe(false)
+    expect(main(`${ORIGIN}/api`)).toBe(false)
+    expect(main(`${ORIGIN}/api/`)).toBe(false)
+    expect(main(`${ORIGIN}/api/media?path=a.png`)).toBe(false)
+    expect(main(`${ORIGIN}//api/document`)).toBe(false)
+    expect(main(`${ORIGIN}/%61pi/document`)).toBe(false)
+    expect(main(`${ORIGIN}/a/../api/document`)).toBe(false)
     expect(main('https://example.com/')).toBe(false)
     expect(main('http://127.0.0.1:4321/')).toBe(false)
     expect(main('http://localhost:4330/')).toBe(false)

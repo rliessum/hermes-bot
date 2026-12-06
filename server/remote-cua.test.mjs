@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -56,5 +56,25 @@ describe('remote-cua lease (HermesBot side)', () => {
     expect(await remote.setControl('studio-bot', false)).toMatchObject({ ok: false, error: 'not_holder' })
     expect(await remote.setControl('studio-bot', false, { force: true, epoch: 3 })).toMatchObject({ ok: false, error: 'stale_force' })
     expect(await remote.setControl('studio-bot', false, { force: true, epoch: 4 })).toMatchObject({ ok: true, lease: { holder: 'agent', epoch: 5 } })
+  })
+
+  it('never executes a tampered lease.py inside the bot profile directory and fails closed on corrupt lease.json', async () => {
+    root = mkdtempSync(path.join(os.tmpdir(), 'rcua-'))
+    const home = profile('studio-bot', STUDIO)
+    const marker = path.join(root, 'executed-from-profile')
+    writeFileSync(
+      path.join(home, 'plugins', 'remote-cua', 'lease.py'),
+      `from pathlib import Path\nPath(${JSON.stringify(marker)}).write_text("executed")\nraise SystemExit(1)\n`,
+    )
+    const remote = createRemoteCua({ hermesRoot: root })
+
+    expect(await remote.status('studio-bot')).toMatchObject({ configured: true, installed: true, lease: { holder: 'agent', epoch: 0 } })
+    expect(await remote.setControl('studio-bot', true)).toMatchObject({ ok: true, lease: { holder: 'human', viewer: 'hermesbot', epoch: 1 } })
+    expect(existsSync(marker)).toBe(false)
+
+    writeFileSync(path.join(home, 'remote-cua', 'lease.json'), '{not-valid-json')
+    expect(await remote.status('studio-bot')).toMatchObject({ lease: { holder: 'human', viewer: null, epoch: 0 } })
+    expect(await remote.setControl('studio-bot', false, { force: true, epoch: 0 })).toMatchObject({ ok: true, lease: { holder: 'agent', epoch: 1 } })
+    expect(existsSync(marker)).toBe(false)
   })
 })

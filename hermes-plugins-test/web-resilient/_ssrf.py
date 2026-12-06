@@ -1,11 +1,12 @@
 """SSRF protection for local HTTP fetches.
 
 Only ``http``/``https`` URLs with a hostname are allowed. The hostname is
-resolved with DNS and *every* resolved address is checked: private, loopback,
-link-local (including cloud metadata 169.254.169.254), multicast, reserved and
-unspecified ranges are refused. Extraction applies this to the URL and to every
-redirect hop. The single narrow exception is the explicitly configured
-loopback SearXNG origin, honoured only by the SearXNG search backend.
+resolved with DNS and *every* resolved address is checked: non-global (including
+RFC 6598 CGNAT / Tailscale 100.64.0.0/10 and IPv4-mapped IPv6), private,
+loopback, link-local (including cloud metadata 169.254.169.254), multicast,
+reserved and unspecified ranges are refused. Extraction applies this to the URL
+and to every redirect hop. The single narrow exception is the explicitly
+configured loopback SearXNG origin, honoured only by the SearXNG search backend.
 
 :func:`resolve_public_target` returns the *validated* ``getaddrinfo`` rows so
 the caller can connect to one of those exact addresses instead of re-resolving
@@ -40,7 +41,10 @@ def parse_http_url(url: str):
 
 
 def _is_public_ip(ip: ipaddress._BaseAddress) -> bool:
-    return not (
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        return _is_public_ip(mapped)
+    return ip.is_global and not (
         ip.is_private
         or ip.is_loopback
         or ip.is_link_local

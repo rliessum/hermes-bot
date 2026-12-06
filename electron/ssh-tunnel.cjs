@@ -6,9 +6,13 @@ function tunnelHasExited(tunnel) {
   return !tunnel || tunnel.exitCode !== null || tunnel.signalCode !== null
 }
 
+// Explicit 127.0.0.1 bind_address + GatewayPorts=no keep forwards strictly loopback even when
+// ~/.ssh/config sets `GatewayPorts yes`. (`ClearAllForwardings=yes` is intentionally omitted here
+// because OpenSSH clears command-line `-L` forwards as well as config forwards.)
 function sshForwardArgs(port, host) {
   return [
-    '-N', '-L', `${port}:127.0.0.1:${port}`,
+    '-N', '-L', `127.0.0.1:${port}:127.0.0.1:${port}`,
+    '-o', 'GatewayPorts=no',
     '-o', 'BatchMode=yes',
     '-o', 'ConnectTimeout=10',
     '-o', 'ExitOnForwardFailure=yes',

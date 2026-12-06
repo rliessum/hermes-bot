@@ -5,7 +5,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { WebSocketServer } from 'ws'
 import { createComputerPanelService } from './service.mjs'
-import { cdpTargetForBot, driverForBot, pickPage } from './chrome.mjs'
+import { cdpTargetForBot, driverForBot, pageMeta, pickPage } from './chrome.mjs'
 import { hubForOrigin, resetScreencastHubs } from './hub.mjs'
 
 function listen(server) {
@@ -45,6 +45,21 @@ describe('computer panel chrome helpers', () => {
     expect(cdpTargetForBot([{ owner: 'orion', targetId: 'TAB42' }], 'orion')).toBe('TAB42')
     expect(driverForBot(teams, 'iris', [{ owner: 'vega' }, { owner: 'orion' }])).toBe('orion')
     expect(driverForBot(teams, 'nova', [{ owner: 'orion' }])).toBe('')
+  })
+
+  it('clamps pageMeta url and title lengths', async () => {
+    const meta = await pageMeta({
+      call: async () => ({
+        result: {
+          value: {
+            url: `https://example.test/${'a'.repeat(5000)}`,
+            title: 'T'.repeat(1000),
+          },
+        },
+      }),
+    })
+    expect(meta.url.length).toBe(2048)
+    expect(meta.title.length).toBe(256)
   })
 })
 
@@ -139,6 +154,11 @@ describe('computer panel screencast', () => {
     await service.forwardInput('orion', { kind: 'wheel', x: 4, y: 5, deltaY: 80 })
     await service.forwardInput('orion', { kind: 'key', type: 'keyDown', key: 'a', text: 'a', modifiers: 4 })
     expect(commands.filter((name) => name === 'Input.dispatchKeyEvent').length).toBeGreaterThanOrEqual(2)
+    const beforeBad = commands.length
+    await expect(service.forwardInput('orion', { kind: 'mouse', type: 'mouseExploded', x: 1, y: 1 })).rejects.toMatchObject({ status: 400, code: 'invalid_request' })
+    await expect(service.forwardInput('orion', { kind: 'mouse', type: 'mousePressed', button: 'turbo', x: 1, y: 1 })).rejects.toMatchObject({ status: 400, code: 'invalid_request' })
+    await expect(service.forwardInput('orion', { kind: 'key', type: 'keyInjected', key: 'a' })).rejects.toMatchObject({ status: 400, code: 'invalid_request' })
+    expect(commands.length).toBe(beforeBad)
     detach()
   })
 
@@ -166,11 +186,13 @@ describe('computer panel screencast', () => {
     detach()
   })
 
-  it('lists the team Chrome tabs and watches the one picked, then follows the bot again', async () => {
+  it('lists the team Chrome tabs, rejects non-http(s) targets, and watches the one picked', async () => {
     await startFakeChrome({
       pageList: (port) => [
         { id: 'one', type: 'page', url: 'https://a.test/', title: 'A', webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/page/one` },
         { id: 'two', type: 'page', url: 'https://b.test/', title: 'B', webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/page/two` },
+        { id: 'internal', type: 'page', url: 'chrome://settings', title: 'Settings', webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/page/internal` },
+        { id: 'devtools', type: 'page', url: 'devtools://devtools/bundled/inspector.html', title: 'DevTools', webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/page/devtools` },
       ],
     })
     const service = createComputerPanelService({ enabled: true, cdpOrigin: `http://127.0.0.1:${cdpPort}`, chromeTeams: null })
@@ -180,7 +202,10 @@ describe('computer panel screencast', () => {
     expect(hub.session?.page?.id).toBe('one')
     let listed = await service.pagesForBot('orion')
     expect(listed.following).toBe(true)
-    expect(listed.pages.map((page) => [page.id, page.current])).toEqual([['one', true], ['two', false]])
+    expect(listed.pages.slice(0, 2).map((page) => [page.id, page.current])).toEqual([['one', true], ['two', false]])
+    await expect(service.selectPage('orion', 'internal')).rejects.toMatchObject({ status: 403, code: 'forbidden_target' })
+    await expect(service.selectPage('orion', 'devtools')).rejects.toMatchObject({ status: 403, code: 'forbidden_target' })
+    expect(hub.session?.page?.id).toBe('one')
     listed = await service.selectPage('orion', 'two')
     expect(hub.session?.page?.id).toBe('two')
     expect(listed.following).toBe(false)

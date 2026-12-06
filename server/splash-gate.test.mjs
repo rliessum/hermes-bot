@@ -1,6 +1,6 @@
 import http from 'node:http'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createSplashGate, requestWithFallback, resolveSplashTarget } from './splash-gate.mjs'
+import { createSplashGate, requestWithFallback, resolveSplashTarget, sysctlPressureLevel } from './splash-gate.mjs'
 
 function makeUpstream() {
   const state = { calls: [], held: false, resolvers: [] }
@@ -288,5 +288,45 @@ describe('splash-gate', () => {
     expect(lastCall.body).toBe('{"chunked":true}')
     expect(lastCall.headers['content-length']).toBe('16')
     expect(lastCall.headers['transfer-encoding']).toBeUndefined()
+  })
+
+  it('scrubs HERMESBOT_VAULT_TOKEN when probing sysctl memory pressure', async () => {
+    const previous = process.env.HERMESBOT_VAULT_TOKEN
+    process.env.HERMESBOT_VAULT_TOKEN = 'vault-secret-splash'
+    try {
+      let seenEnv
+      const level = await sysctlPressureLevel((_cmd, _args, opts, cb) => {
+        seenEnv = opts.env
+        cb(null, '2\n')
+      })
+      expect(level).toBe(2)
+      expect(seenEnv.HERMESBOT_VAULT_TOKEN).toBeUndefined()
+      expect(seenEnv.PATH).toBe(process.env.PATH)
+    } finally {
+      if (previous === undefined) delete process.env.HERMESBOT_VAULT_TOKEN
+      else process.env.HERMESBOT_VAULT_TOKEN = previous
+    }
+  })
+
+  it('rejects non-loopback Host and Origin headers with 403', async () => {
+    const g = await makeGate()
+    const badHost = await new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: g.port, path: '/gate/status', headers: { host: 'evil.example:8098' } }, (res) => {
+        res.resume()
+        res.on('end', () => resolve(res.statusCode))
+      })
+      req.on('error', reject)
+      req.end()
+    })
+    expect(badHost).toBe(403)
+    const badOrigin = await new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: g.port, path: '/gate/status', headers: { origin: 'https://evil.example' } }, (res) => {
+        res.resume()
+        res.on('end', () => resolve(res.statusCode))
+      })
+      req.on('error', reject)
+      req.end()
+    })
+    expect(badOrigin).toBe(403)
   })
 })

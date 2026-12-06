@@ -1,7 +1,8 @@
 // Shared memory: four typed Markdown files (profile, rules, people, workstreams) stored on this machine.
 // Bots can read them through an optional skill; the app may inject a short summary into api_text per turn.
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 export const MEMORY_TYPES = ['profile', 'rules', 'people', 'workstreams']
@@ -39,14 +40,26 @@ export function defaultFileText(type) {
   return `# ${titles[type]}\n\n`
 }
 
+export async function writeMemoryFile(target, content) {
+  await mkdir(path.dirname(target), { recursive: true, mode: 0o700 })
+  const tmp = `${target}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+  try {
+    await writeFile(tmp, content, { encoding: 'utf8', mode: 0o600 })
+    await rename(tmp, target)
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => {})
+    throw error
+  }
+}
+
 export async function ensureStore(dir) {
-  await mkdir(dir, { recursive: true })
+  await mkdir(dir, { recursive: true, mode: 0o700 })
   for (const type of MEMORY_TYPES) {
     const target = filePath(dir, type)
     try {
       await readFile(target, 'utf8')
     } catch {
-      await writeFile(target, defaultFileText(type), 'utf8')
+      await writeMemoryFile(target, defaultFileText(type))
     }
   }
 }
@@ -77,10 +90,15 @@ export function slugId(title) {
   return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80) || 'entry'
 }
 
+function cleanMeta(value, max) {
+  return String(value || '').replace(/[\r\n|]+/g, ' ').replace(/-->/g, '').trim().slice(0, max)
+}
+
 export function formatEntry({ title, date, source, body }) {
-  const when = date || new Date().toISOString()
-  const from = source || 'user'
-  return `## ${title}\n<!-- memory: ${when} | source: ${from} -->\n${String(body || '').trim()}\n`
+  const heading = String(title || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200) || 'Entry'
+  const when = cleanMeta(date, 64) || new Date().toISOString()
+  const from = cleanMeta(source, 120) || 'user'
+  return `## ${heading}\n<!-- memory: ${when} | source: ${from} -->\n${String(body || '').trim()}\n`
 }
 
 export function upsertEntry(text, entry) {

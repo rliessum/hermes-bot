@@ -77,7 +77,6 @@ export function createRoutineEventHandlers({ store, fetchGateway, host, port, en
     if (!hook || hook.trigger !== 'webhook' || hook.enabled === false) {
       return { status: 404, body: { error: 'not_found' } }
     }
-    if (!rateLimit(`hook:${hookId}`)) return { status: 429, body: { error: 'rate_limited' } }
     let raw
     try {
       raw = await readRawBody(request)
@@ -88,6 +87,7 @@ export function createRoutineEventHandlers({ store, fetchGateway, host, port, en
     if (!verifyWebhookAuth({ preset: hook.preset, auth: hook.auth, secret: hook.secret, body: raw, request })) {
       return { status: 401, body: { error: 'unauthorized' } }
     }
+    if (!rateLimit(`hook:${hookId}`)) return { status: 429, body: { error: 'rate_limited' } }
     const key = dedupeKey(hook.profile, hook.jobId, raw)
     if (!dedupeRecent(key)) return { status: 200, body: { ok: true, deduped: true } }
     const text = payloadFromBody(raw)

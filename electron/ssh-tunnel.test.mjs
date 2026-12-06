@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
+import { existsSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import tunnel from './ssh-tunnel.cjs'
 
@@ -29,7 +31,8 @@ function liveProcess() {
 describe('ssh tunnel', () => {
   it('forwards only loopback and drops a silent tunnel', () => {
     expect(sshForwardArgs(9120, 'gateway.example')).toEqual([
-      '-N', '-L', '9120:127.0.0.1:9120',
+      '-N', '-L', '127.0.0.1:9120:127.0.0.1:9120',
+      '-o', 'GatewayPorts=no',
       '-o', 'BatchMode=yes',
       '-o', 'ConnectTimeout=10',
       '-o', 'ExitOnForwardFailure=yes',
@@ -38,7 +41,13 @@ describe('ssh tunnel', () => {
       '--',
       'gateway.example',
     ])
-    expect(sshForwardArgs(4331, 'gateway.example')[2]).toBe('4331:127.0.0.1:4331')
+    expect(sshForwardArgs(4331, 'gateway.example')[2]).toBe('127.0.0.1:4331:127.0.0.1:4331')
+    if (existsSync('/usr/bin/ssh')) {
+      const args = sshForwardArgs(9120, 'gateway.example')
+      const effective = execFileSync('/usr/bin/ssh', ['-G', ...args.slice(0, -2), '-o', 'GatewayPorts=yes', ...args.slice(-2)], { encoding: 'utf8' })
+      expect(effective).toContain('gatewayports no')
+      expect(effective).toContain('localforward [127.0.0.1]:9120 [127.0.0.1]:9120')
+    }
   })
 
   it('is a no-op when the tunnel is already gone', async () => {

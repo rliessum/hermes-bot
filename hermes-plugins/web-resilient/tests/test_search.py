@@ -309,6 +309,58 @@ class TestTimeouts(EnvCase):
             dd._run_in_child("q", 5, timeout=30, spawn=lambda env: SlowProc(), interrupt=lambda: True)
 
 
+class TestWorkerEnvScrubbing(EnvCase):
+    def test_run_in_child_and_spawn_worker_scrub_provider_secrets(self):
+        import unittest.mock as mock
+
+        from web_resilient import _ddgs as dd
+
+        os.environ["OPENAI_API_KEY"] = "sk-secret-openai"
+        os.environ["ANTHROPIC_API_KEY"] = "sk-ant-secret"
+        os.environ["OPENROUTER_API_KEY"] = "sk-or-secret"
+        os.environ["HERMES_GATEWAY_TOKEN"] = "gw-secret-token"
+        os.environ["SEARXNG_URL"] = "http://internal-searx:8080"
+        os.environ["PATH"] = "/usr/bin:/bin"
+        os.environ["HOME"] = "/tmp/hermes-home"
+        os.environ["HTTPS_PROXY"] = "http://proxy.example:8080"
+
+        captured_spawn_env = {}
+
+        class DoneProc:
+            def communicate(self, _req):
+                return '{"ok": true, "results": []}', ""
+
+            def poll(self):
+                return 0
+
+            def terminate(self):
+                pass
+
+            def kill(self):
+                pass
+
+        def fake_spawn(env):
+            captured_spawn_env.update(env)
+            return DoneProc()
+
+        self.assertEqual(dd._run_in_child("q", 3, timeout=5, spawn=fake_spawn), [])
+        for leaked in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "HERMES_GATEWAY_TOKEN", "SEARXNG_URL"):
+            self.assertNotIn(leaked, captured_spawn_env)
+        self.assertEqual(captured_spawn_env["PATH"], "/usr/bin:/bin")
+        self.assertEqual(captured_spawn_env["HOME"], "/tmp/hermes-home")
+        self.assertEqual(captured_spawn_env["HTTPS_PROXY"], "http://proxy.example:8080")
+
+        caller_env = dict(os.environ)
+        with mock.patch("web_resilient._ddgs.subprocess.Popen", return_value=DoneProc()) as popen_mock:
+            dd._spawn_worker(caller_env)
+        popen_env = popen_mock.call_args.kwargs["env"]
+        for leaked in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "HERMES_GATEWAY_TOKEN", "SEARXNG_URL"):
+            self.assertNotIn(leaked, popen_env)
+        self.assertTrue(set(popen_env.keys()).issubset(set(dd._WORKER_ENV_KEYS)))
+        self.assertIn("PYTHONPATH", popen_env)
+        self.assertEqual(caller_env.get("OPENAI_API_KEY"), "sk-secret-openai")
+
+
 class TestCircuitBreaker(EnvCase):
     def test_opens_after_threshold_and_recovers(self):
         import unittest.mock as mock

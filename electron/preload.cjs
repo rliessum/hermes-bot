@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('hermesBot', Object.freeze({
     stop: () => ipcRenderer.invoke('hermes-bot:dictation-stop'),
     cancel: () => ipcRenderer.invoke('hermes-bot:dictation-cancel'),
     onEvent: (listener) => {
+      if (typeof listener !== 'function') return () => {}
       const forward = (_event, payload) => listener(payload)
       ipcRenderer.on('hermes-bot:dictation-event', forward)
       return () => { ipcRenderer.removeListener('hermes-bot:dictation-event', forward) }
@@ -27,6 +28,7 @@ contextBridge.exposeInMainWorld('hermesBot', Object.freeze({
     say: (utterance) => ipcRenderer.invoke('hermes-bot:speech-say', utterance),
     stop: () => ipcRenderer.invoke('hermes-bot:speech-stop'),
     onEvent: (listener) => {
+      if (typeof listener !== 'function') return () => {}
       const forward = (_event, payload) => listener(payload)
       ipcRenderer.on('hermes-bot:speech-event', forward)
       return () => { ipcRenderer.removeListener('hermes-bot:speech-event', forward) }

@@ -28,6 +28,27 @@ SEARCH_TIMEOUT_SECS = 30
 POLL_INTERVAL_SECS = 0.1
 TERMINATE_GRACE_SECS = 1.0
 
+# Minimal environment allowlist for the disposable worker subprocess — never leak provider API keys/tokens.
+_WORKER_ENV_KEYS: tuple[str, ...] = (
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "PYTHONPATH",
+)
+
+
+def _worker_env(base: Optional[dict[str, str]] = None) -> dict[str, str]:
+    src = os.environ if base is None else base
+    return {k: src[k] for k in _WORKER_ENV_KEYS if src.get(k)}
+
 
 class DDGSError(RuntimeError):
     """DDGS worker failed, was interrupted, or timed out."""
@@ -58,19 +79,20 @@ def _run_query(query: str, safe_limit: int) -> list[dict[str, Any]]:
     return results
 
 
-def _spawn_worker(env: dict[str, str]) -> subprocess.Popen:
+def _spawn_worker(env: Optional[dict[str, str]] = None) -> subprocess.Popen:
     """Start ``_ddgs_worker.py`` under the same interpreter with this package importable."""
+    clean_env = _worker_env(env)
     pkg_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     worker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_ddgs_worker.py")
-    pythonpath = env.get("PYTHONPATH", "")
+    pythonpath = clean_env.get("PYTHONPATH", "")
     parts = [p for p in pythonpath.split(os.pathsep) if p]
     if pkg_parent not in parts:
-        env["PYTHONPATH"] = pkg_parent + (os.pathsep + pythonpath if pythonpath else "")
+        clean_env["PYTHONPATH"] = pkg_parent + (os.pathsep + pythonpath if pythonpath else "")
     extra: dict[str, Any] = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32" else {"start_new_session": True}
     return subprocess.Popen(
         [sys.executable, worker],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        env=env, text=True, encoding="utf-8", errors="replace", **extra,
+        env=clean_env, text=True, encoding="utf-8", errors="replace", **extra,
     )
 
 
@@ -115,7 +137,7 @@ def _run_in_child(
     Raises :class:`TimeoutError` on cap expiry, :class:`DDGSError` on worker
     failure/malformed output, ``_Interrupted`` on tool interrupt."""
     spawn_fn = spawn or _spawn_worker
-    proc = spawn_fn(dict(os.environ))
+    proc = spawn_fn(_worker_env())
     pool = cf.ThreadPoolExecutor(max_workers=1)
     fut = pool.submit(proc.communicate, json.dumps({"query": query, "safe_limit": safe_limit}))
     interrupted, done, raw = False, False, ""

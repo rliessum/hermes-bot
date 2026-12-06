@@ -171,6 +171,7 @@ esac
 if [ -z "$app" ] && [ -d "$(dirname "$bin")/CuaDriver.app" ]; then app="$(dirname "$bin")/CuaDriver.app"; fi
 echo "{MARK}app=$app"
 if [ -n "$app" ]; then
+  if codesign --verify --strict "$app" >/dev/null 2>&1; then echo "{MARK}sig_valid=1"; else echo "{MARK}sig_valid=0"; fi
   codesign -dv "$app" 2>&1 | grep -E '^(Identifier|TeamIdentifier)=' | sed 's/^/{MARK}sig_/'
 fi
 if "$bin" --help 2>&1 </dev/null | grep -q -- --no-overlay; then echo "{MARK}no_overlay=1"; else echo "{MARK}no_overlay=0"; fi
@@ -186,6 +187,7 @@ echo "{MARK}end=1"
 class DriverInfo:
     path: str = ""
     app: str = ""
+    sig_valid: bool = False
     identifier: str = ""
     team: str = ""
     no_overlay: bool = False
@@ -216,10 +218,10 @@ class DriverInfo:
 def parse_discovery(stdout: str) -> DriverInfo:
     marks = _marks(stdout)
     manifest = json_object(_between(stdout, "manifest-begin", "manifest-end"))
-    return DriverInfo(path=marks.get("bin", ""), app=marks.get("app", ""), identifier=marks.get("sig_Identifier", ""),
-                      team=marks.get("sig_TeamIdentifier", ""), no_overlay=marks.get("no_overlay") == "1",
-                      manifest=manifest if isinstance(manifest, dict) else None, me=marks.get("me", ""),
-                      console_user=marks.get("console_user", ""))
+    return DriverInfo(path=marks.get("bin", ""), app=marks.get("app", ""), sig_valid=marks.get("sig_valid") == "1",
+                      identifier=marks.get("sig_Identifier", ""), team=marks.get("sig_TeamIdentifier", ""),
+                      no_overlay=marks.get("no_overlay") == "1", manifest=manifest if isinstance(manifest, dict) else None,
+                      me=marks.get("me", ""), console_user=marks.get("console_user", ""))
 
 
 def discover(cfg: RemoteCuaConfig, runner: SSHRunner, pin: str) -> DriverInfo:
@@ -262,6 +264,8 @@ def driver_problems(cfg: RemoteCuaConfig, info: DriverInfo, policy: DriverPolicy
     elif policy.team_ids and info.team not in policy.team_ids:
         problems.append(f"{info.app} on {host} is signed by team {info.team or 'none'}, "
                         f"expected one of {', '.join(policy.team_ids)}")
+    elif not info.sig_valid:
+        problems.append(f"{info.app} on {host} failed code signature verification (codesign --verify --strict)")
     return problems
 
 

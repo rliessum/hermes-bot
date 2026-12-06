@@ -2,8 +2,9 @@
 
 File: ``<HERMES_HOME>/remote-cua/lease.json`` (HERMES_HOME = the profile's home), shaped
 ``{"holder": "agent"|"human", "viewer": "<id>"|null, "since": <epoch s>, "epoch": <int>}``.
-A missing file means the agent holds it. Every write is tmp + rename under an flock, and every
-transition bumps ``epoch`` so a result produced across a take-over can be recognised and voided.
+A missing file means the agent holds it; an unreadable or corrupted file fails closed as human
+control. Every write is tmp + rename under an flock, and every transition bumps ``epoch`` so a
+result produced across a take-over can be recognised and voided.
 
 While a human holds it, the plugin's ``pre_tool_call`` hook refuses ``computer_use`` with
 ``human_has_control``, the reason Hermes's own Bot Screen lease uses.
@@ -82,9 +83,9 @@ def lease_path(home: Optional[Path] = None) -> Path:
 
 
 def _parse(data: Any) -> Lease:
-    if not isinstance(data, dict):
-        return Lease()
-    holder = HUMAN if data.get("holder") == HUMAN else AGENT
+    if not isinstance(data, dict) or data.get("holder") not in (AGENT, HUMAN):
+        raise ValueError("invalid lease object")
+    holder = data["holder"]
     viewer = data.get("viewer") if isinstance(data.get("viewer"), str) else None
     try:
         since = float(data.get("since") or 0.0)
@@ -98,20 +99,20 @@ def _parse(data: Any) -> Lease:
 
 
 def read(home: Optional[Path] = None) -> Lease:
-    """The lease now. Missing file = agent. An unreadable file is logged and also reads as agent."""
+    """The lease now. Missing file = agent. Unreadable or corrupt file fails closed as human."""
     path = lease_path(home)
     try:
         raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return Lease()
-    except OSError as exc:
-        logger.warning("remote-cua: could not read %s: %s", path, exc)
-        return Lease()
+    except (OSError, UnicodeDecodeError) as exc:
+        logger.warning("remote-cua: could not read %s (%s); failing closed as human control", path, exc)
+        return Lease(holder=HUMAN)
     try:
         return _parse(json.loads(raw))
     except ValueError:
-        logger.warning("remote-cua: %s is not valid JSON; treating it as agent control", path)
-        return Lease()
+        logger.warning("remote-cua: %s is not valid lease JSON; failing closed as human control", path)
+        return Lease(holder=HUMAN)
 
 
 def _write(path: Path, lease: Lease) -> None:

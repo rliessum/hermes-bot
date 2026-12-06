@@ -350,10 +350,12 @@ export function createLocalGateway({ gatewayOrigin, hermesHome, uid = process.ge
 
   return {
     /** For the sign-in screen and the sign-in itself: no token is used, the listener is enough. */
-    async check() {
-      const found = await verify()
-      if (!found.ok) return found
-      return listensOn(await sockets(found.pid, port), port) ? { ok: true } : refused('gateway_elsewhere')
+    check() {
+      return limitVerification(async () => {
+        const found = await verify()
+        if (!found.ok) return found
+        return listensOn(await sockets(found.pid, port), port) ? { ok: true } : refused('gateway_elsewhere')
+      })
     },
 
     async fetch(route, init = {}) {

@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import speechModule from './speech.cjs'
 
-const { createSpeech, maySay, parseEvent, sayLine, parseVoices } = speechModule
+const { createSpeech, maySay, parseEvent, sayLine, parseVoices, MAX_PENDING } = speechModule
 
 function fakeChild() {
   const child = new EventEmitter()
@@ -80,7 +80,7 @@ describe('utterance validation', () => {
   it('refuses bad ones', () => {
     for (const bad of [
       null, 'x', utterance({ id: 0 }), utterance({ id: 1.2 }), utterance({ id: 2 ** 31 }),
-      utterance({ text: '' }), utterance({ text: 'a'.repeat(4001) }), utterance({ text: 5 }),
+      utterance({ text: '' }), utterance({ text: '   ' }), utterance({ text: '\t\n ' }), utterance({ text: 'a'.repeat(4001) }), utterance({ text: 5 }),
       utterance({ voice: 'v'.repeat(201) }), utterance({ voice: 3 }),
       utterance({ language: 'fr-fr' }), utterance({ language: 'french' }), utterance({ language: undefined }),
       utterance({ rate: 0.4 }), utterance({ rate: 2.1 }), utterance({ rate: Number.NaN }), utterance({ rate: '1' }),
@@ -102,6 +102,7 @@ describe('say, events, isSpeaking', () => {
   it('writes one JSON line per utterance and refuses invalid or duplicate ones', () => {
     const { speech, children } = engine()
     expect(speech.say(utterance({ text: '' }))).toBe(false)
+    expect(speech.say(utterance({ text: ' \n\t ' }))).toBe(false)
     expect(children).toHaveLength(0)
     expect(speech.say(utterance())).toBe(true)
     expect(speech.say(utterance())).toBe(false)
@@ -178,6 +179,18 @@ describe('say, events, isSpeaking', () => {
     events.length = 0
     children[0].say({ type: 'start', id: 1 })
     expect(events).toEqual([])
+  })
+
+  it('caps pending utterances so a runaway page cannot grow the queue unboundedly', () => {
+    const { speech, children } = engine()
+    for (let id = 1; id <= MAX_PENDING; id += 1) {
+      expect(speech.say(utterance({ id })), `id=${id}`).toBe(true)
+    }
+    expect(speech.say(utterance({ id: MAX_PENDING + 1 }))).toBe(false)
+    expect(children[0].stdin.written).toHaveLength(MAX_PENDING)
+    children[0].say({ type: 'end', id: 1, interrupted: false })
+    expect(speech.say(utterance({ id: MAX_PENDING + 1 }))).toBe(true)
+    expect(children[0].stdin.written).toHaveLength(MAX_PENDING + 1)
   })
 
   it('a missing helper binary refuses everything', async () => {
@@ -273,6 +286,23 @@ describe('voices', () => {
     vi.advanceTimersByTime(5_000)
     expect(e.children[0].killed).toEqual(['SIGKILL'])
     expect(await p).toEqual([])
+  })
+
+  it('deduplicates concurrent voices() calls into a single helper spawn', async () => {
+    const { speech, children, calls } = engine()
+    const first = speech.voices()
+    const second = speech.voices()
+    const third = speech.voices()
+    expect(calls).toHaveLength(1)
+    children[0].say({ voices: [entry] })
+    children[0].exit(0)
+    expect(await Promise.all([first, second, third])).toEqual([[entry], [entry], [entry]])
+
+    const after = speech.voices()
+    expect(calls).toHaveLength(2)
+    children[1].say({ voices: [entry] })
+    children[1].exit(0)
+    expect(await after).toEqual([entry])
   })
 
   it('parseVoices rejects non-objects', () => {

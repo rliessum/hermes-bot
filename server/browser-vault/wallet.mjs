@@ -107,7 +107,7 @@ export class WalletStore {
       if (!this.memory.delete(id)) throw new BrowserVaultError('origin_not_found', 404)
       return
     }
-    const result = await this.run(['delete-generic-password', '-s', quote(WALLET_SERVICE), '-a', quote(id), quote(this.keychain)])
+    const result = await this.run(['delete-generic-password', '-s', WALLET_SERVICE, '-a', id, this.keychain])
     if (result.code !== 0) throw new BrowserVaultError('origin_not_found', 404)
   }
 

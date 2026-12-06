@@ -29,6 +29,7 @@ describe('main process wiring', () => {
     expect(source).not.toContain("on('activate'")
     expect(source).toContain("on('SIGTERM'")
     expect(source).toContain("on('SIGINT'")
+    expect(source).toContain("HERMES_ORIGIN.startsWith('https:') ? https : http")
     expect(source).toContain('stopHermesTunnel()')
     expect(source).toContain('stopVaultTunnel()')
     expect(source).toContain('app.quit()')
@@ -36,6 +37,13 @@ describe('main process wiring', () => {
 
   it('checks restart-tunnel and focus-window with fromWindow, and arms dictation from a token', () => {
     expect(source).not.toContain('senderFrame?.url.startsWith')
+    expect(source).toContain('event.senderFrame.origin === ORIGIN')
+    expect(source).toContain('isAppDocument(event.senderFrame.url, ORIGIN)')
+    expect(source).toContain("'will-attach-webview'")
+    expect(source).toContain("details.method === 'POST'")
+    expect(source).toContain('!details.frame.parent')
+    expect(source).toContain('details.frame.origin === ORIGIN')
+    expect(source).toContain("event.type === 'end' && event.interrupted === false")
     expect(source).toContain('gate.mayPrepare()')
     expect(source).toContain('gate.armStart(token)')
     expect(source).toContain('__hermesBotVaultToken')

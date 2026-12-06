@@ -1,8 +1,8 @@
 // Electron fuses flipped in afterPack, before the ad-hoc signature.
-// RunAsNode, NODE_OPTIONS, and --inspect are off. OnlyLoadAppFromAsar and
-// EnableEmbeddedAsarIntegrityValidation stay untouched: the asar hash lives in an
-// unsigned Info.plist on this install. electron-builder's `electronFuses` key stays
-// unset so it does not flip the wire again after signing.
+// RunAsNode, NODE_OPTIONS, --inspect, and extra file: privileges are off; cookie encryption
+// is on. OnlyLoadAppFromAsar and EnableEmbeddedAsarIntegrityValidation stay untouched: the
+// asar hash lives in an unsigned Info.plist on this install. electron-builder's `electronFuses`
+// key stays unset so it does not flip the wire again after signing.
 // resetAdHocDarwinSignature lets an arm64 package launch after the wire changes.
 
 const { FuseVersion, FuseV1Options, flipFuses } = require('@electron/fuses')
@@ -11,6 +11,11 @@ const DISABLED_FUSES = Object.freeze([
   FuseV1Options.RunAsNode,
   FuseV1Options.EnableNodeOptionsEnvironmentVariable,
   FuseV1Options.EnableNodeCliInspectArguments,
+  FuseV1Options.GrantFileProtocolExtraPrivileges,
+])
+
+const ENABLED_FUSES = Object.freeze([
+  FuseV1Options.EnableCookieEncryption,
 ])
 
 function packagedFuseConfig({ resetAdHocDarwinSignature = true } = {}) {
@@ -19,6 +24,7 @@ function packagedFuseConfig({ resetAdHocDarwinSignature = true } = {}) {
     resetAdHocDarwinSignature,
   }
   for (const fuse of DISABLED_FUSES) config[fuse] = false
+  for (const fuse of ENABLED_FUSES) config[fuse] = true
   return config
 }
 
@@ -36,6 +42,7 @@ async function afterPackDarwin({ platform, appPath, macSign, signApp, flip = fli
 
 module.exports = {
   DISABLED_FUSES,
+  ENABLED_FUSES,
   packagedFuseConfig,
   flipPackagedFuses,
   afterPackDarwin,

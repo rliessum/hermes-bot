@@ -338,8 +338,12 @@ export function createBrowserVault(options = {}) {
     // Clears the session-validation cache. Bearer only: no Hermes cookie. The app calls this on logout.
     if (method === 'POST' && pathname === '/admin/v1/logout') {
       verified.clear()
+      let drained = 0
       try {
-        for await (const chunk of request) { void chunk }
+        for await (const chunk of request) {
+          drained += chunk.length
+          if (drained > 4096) { request.destroy(); break }
+        }
       } catch { /* the cache is already clear */ }
       return { ok: true }
     }

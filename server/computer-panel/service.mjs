@@ -11,6 +11,15 @@ import {
 } from './chrome.mjs'
 import { hubForOrigin, resetScreencastHubs } from './hub.mjs'
 
+function isHttpTargetUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ''))
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
 const STEER_CAPTURE = `[HermesBot computer panel] The user took control of the team Chrome for human verification (for example a CAPTCHA). Pause browser automation and do not click or type in that browser until they release control. Keep the same tab in front.`
 
 const STEER_RELEASE = `[HermesBot computer panel] The user released control of the team Chrome. Resume automation from the current page state.`
@@ -107,7 +116,11 @@ export function createComputerPanelService(options = {}) {
     if (!slug) throw new ComputerPanelError('invalid_request', 400)
     const origin = await originForBot(slug)
     const id = String(targetId || '')
-    if (id && !(await listPages(origin)).some((page) => page.id === id)) throw new ComputerPanelError('unknown_tab', 404)
+    if (id) {
+      const target = (await listPages(origin)).find((page) => page.id === id)
+      if (!target) throw new ComputerPanelError('unknown_tab', 404)
+      if (!isHttpTargetUrl(target.url)) throw new ComputerPanelError('forbidden_target', 403)
+    }
     await hubForOrigin(origin).selectTarget(id)
     return pagesForBot(slug)
   }

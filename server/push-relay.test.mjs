@@ -1,6 +1,6 @@
 import http from 'node:http'
-import { describe, expect, it, afterEach } from 'vitest'
-import { createPushRelay } from './push-relay.mjs'
+import { describe, expect, it, afterEach, vi } from 'vitest'
+import { createPushRelay, execSecret } from './push-relay.mjs'
 import { fnv1a64Hex, pushAccountId } from './push-account.mjs'
 
 describe('push-account.mjs', () => {
@@ -84,5 +84,58 @@ describe('push-relay.mjs', () => {
     await new Promise((resolve) => setTimeout(resolve, 120))
     expect(notifications).toHaveLength(1)
     expect(notifications[0].body).toBe('second')
+  })
+
+  it('refuses redirects with redirect:error, passes an AbortSignal timeout, and scrubs HERMESBOT_VAULT_TOKEN', async () => {
+    let redirectedAuth = null
+    const target = http.createServer((req, res) => {
+      redirectedAuth = req.headers.authorization || ''
+      res.writeHead(200)
+      res.end('{}')
+    })
+    await new Promise((resolve) => target.listen(0, '127.0.0.1', resolve))
+    const targetPort = target.address().port
+
+    server = http.createServer((_req, res) => {
+      res.writeHead(307, { Location: `http://127.0.0.1:${targetPort}/v1/notify` })
+      res.end()
+    })
+    const relayPort = await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)))
+
+    try {
+      const fetchSpy = vi.fn((url, init) => fetch(url, init))
+      const relay = createPushRelay({
+        relayUrl: `http://127.0.0.1:${relayPort}`,
+        secretCommand: [process.execPath],
+        readCommand: async () => 'redirect-secret',
+        debounceMs: 60_000,
+        fetchImpl: fetchSpy,
+      })
+      relay.enqueue({ accountId: 'acc', slug: 'nova', title: 'Nova', body: 'hello' })
+      const res = await relay.flushNow('nova')
+      relay.cancelPending()
+      expect(res).toEqual({ ok: false, reason: 'network_error' })
+      expect(redirectedAuth).toBeNull()
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(fetchSpy.mock.calls[0][1].redirect).toBe('error')
+      expect(fetchSpy.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal)
+
+      const previous = process.env.HERMESBOT_VAULT_TOKEN
+      process.env.HERMESBOT_VAULT_TOKEN = 'vault-token-secret'
+      try {
+        let seenEnv
+        const out = await execSecret(['/bin/echo', 'ok'], 1000, (_cmd, _args, opts, cb) => {
+          seenEnv = opts.env
+          cb(null, 'ok\n')
+        })
+        expect(out).toBe('ok')
+        expect(seenEnv.HERMESBOT_VAULT_TOKEN).toBeUndefined()
+      } finally {
+        if (previous === undefined) delete process.env.HERMESBOT_VAULT_TOKEN
+        else process.env.HERMESBOT_VAULT_TOKEN = previous
+      }
+    } finally {
+      await new Promise((resolve) => target.close(resolve))
+    }
   })
 })

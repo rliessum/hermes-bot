@@ -84,6 +84,87 @@ class GeoParquetAdapterTests(unittest.TestCase):
         with self.assertRaises(overture.AdapterUnavailable):
             adapter.search("cafe", ORIGIN[0], ORIGIN[1], 300, NOW)
 
+    def test_single_quote_path_is_escaped_in_duckdb_queries(self):
+        import tempfile
+
+        queries: list[str] = []
+
+        class FakeCursor:
+            def __init__(self, rows):
+                self._rows = rows
+
+            def fetchall(self):
+                return self._rows
+
+        class FakeConn:
+            def execute(self, sql: str):
+                queries.append(sql)
+                if sql.startswith("DESCRIBE "):
+                    return FakeCursor([("id", "VARCHAR"), ("name", "VARCHAR"), ("category", "VARCHAR"),
+                                       ("latitude", "DOUBLE"), ("longitude", "DOUBLE")])
+                return FakeCursor([("sq-1", "O'Connor Cafe", "cafe", ORIGIN[0], ORIGIN[1])])
+
+            def close(self):
+                pass
+
+        class FakeDuckDB:
+            @staticmethod
+            def connect(database=":memory:"):
+                return FakeConn()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tricky_dir = Path(tmp) / "O'Connor's Data"
+            tricky_dir.mkdir()
+            parquet_file = tricky_dir / "places'); DROP TABLE x; --.parquet"
+            parquet_file.write_bytes(b"PAR1")
+
+            adapter = overture.GeoParquetAdapter(parquet_file)
+            adapter._duckdb = lambda: FakeDuckDB  # type: ignore[method-assign]
+
+            ok, reason = adapter.available()
+            self.assertTrue(ok, reason)
+
+            pois, fetched_at = adapter.search("cafe", ORIGIN[0], ORIGIN[1], 300, NOW)
+            self.assertEqual(fetched_at, NOW)
+            self.assertEqual(len(pois), 1)
+            self.assertEqual(pois[0]["name"], "O'Connor Cafe")
+
+            escaped = str(parquet_file).replace("'", "''")
+            self.assertGreaterEqual(len(queries), 3)
+            for sql in queries:
+                self.assertIn(f"parquet_scan('{escaped}')", sql)
+                # Ensure no unescaped single quote broke out of parquet_scan('...').
+                inside = sql.split("parquet_scan('", 1)[1].rsplit("')", 1)[0] if sql.startswith("DESCRIBE") else (
+                    sql.split("parquet_scan('", 1)[1].split("') WHERE ", 1)[0]
+                )
+                self.assertEqual(inside, escaped)
+
+    def test_control_chars_and_null_bytes_rejected_before_duckdb(self):
+        connect_calls = []
+
+        class FakeDuckDB:
+            @staticmethod
+            def connect(database=":memory:"):
+                connect_calls.append(1)
+                raise AssertionError("duckdb.connect must not be called for control-char paths")
+
+        for bad in (
+            "/tmp/evil\x00.parquet",
+            "/tmp/evil\n.parquet",
+            "/tmp/evil\r.parquet",
+            "/tmp/evil\t.parquet",
+            "/tmp/evil\x1b.parquet",
+            "/tmp/evil\x7f.parquet",
+        ):
+            adapter = overture.GeoParquetAdapter(Path(bad))
+            adapter._duckdb = lambda: FakeDuckDB  # type: ignore[method-assign]
+            ok, reason = adapter.available()
+            self.assertFalse(ok, bad)
+            self.assertIn("control characters", reason)
+            with self.assertRaises(overture.AdapterUnavailable):
+                adapter.search("cafe", ORIGIN[0], ORIGIN[1], 300, NOW)
+        self.assertEqual(connect_calls, [])
+
 
 class AdapterSelectionTests(unittest.TestCase):
     def test_prefers_geoparquet_then_jsonl(self):

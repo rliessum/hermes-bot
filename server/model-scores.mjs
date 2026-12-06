@@ -8,6 +8,7 @@
 import { execFile } from 'node:child_process'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { childEnv } from './child-env.mjs'
 
 const API_HOST = 'https://api.llm-stats.com'
 const RANKINGS_PATH = '/stats/v1/rankings?category=general&limit=50'
@@ -148,13 +149,14 @@ function responseQuota(headers) {
   })
 }
 
-function execSecret(command, timeout) {
+export function execSecret(command, timeout, run = execFile) {
   return new Promise((resolve) => {
-    execFile(command[0], command.slice(1), {
+    run(command[0], command.slice(1), {
       timeout,
       maxBuffer: SECRET_OUTPUT_MAX_BYTES,
       windowsHide: true,
       shell: false,
+      env: childEnv(),
     }, (error, stdout) => resolve(error ? '' : stdout))
   })
 }

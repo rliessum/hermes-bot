@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -27,9 +28,11 @@ export function createRoutineEventStore(dataDir) {
     }
   }
 
+  let runChain = Promise.resolve()
+
   async function writeJson(file, value) {
     await ensure()
-    const tmp = `${file}.${process.pid}.tmp`
+    const tmp = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
     await writeFile(tmp, `${JSON.stringify(value)}\n`, { mode: 0o600 })
     await rename(tmp, file)
   }
@@ -54,10 +57,14 @@ export function createRoutineEventStore(dataDir) {
     return readJson(runsPath, { entries: [] })
   }
 
-  async function appendRun(entry) {
-    const store = await loadRuns()
-    store.entries = [entry, ...store.entries].slice(0, 2000)
-    await writeJson(runsPath, store)
+  function appendRun(entry) {
+    const next = runChain.then(async () => {
+      const store = await loadRuns()
+      store.entries = [entry, ...store.entries].slice(0, 2000)
+      await writeJson(runsPath, store)
+    })
+    runChain = next.then(() => undefined, () => undefined)
+    return next
   }
 
   function cleanProfile(profile) {
@@ -118,14 +125,8 @@ export function createRoutineEventStore(dataDir) {
       return null
     }
     if (!HOOK.test(id)) id = undefined
-    if (!id) {
-      const { randomBytes } = await import('node:crypto')
-      id = randomBytes(18).toString('base64url')
-    }
-    if (!secret || secret.length < 16) {
-      const { randomBytes } = await import('node:crypto')
-      secret = randomBytes(24).toString('base64url')
-    }
+    if (!id) id = randomBytes(18).toString('base64url')
+    if (!secret || secret.length < 16) secret = randomBytes(24).toString('base64url')
     const poll = Math.max(5, Math.min(120, Number(pollMinutes) || 5))
     meta.hooks[id] = {
       profile: clean,
@@ -154,7 +155,6 @@ export function createRoutineEventStore(dataDir) {
   async function regenerateSecret(hookId) {
     const hook = await getHook(hookId)
     if (!hook) return null
-    const { randomBytes } = await import('node:crypto')
     const secret = randomBytes(24).toString('base64url')
     const secrets = await loadSecrets()
     secrets[hookId] = secret

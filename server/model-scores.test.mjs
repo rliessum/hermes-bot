@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { compactModel, compactModels, createModelScores, mergeModels, SCORES_TTL_MS } from './model-scores.mjs'
+import { compactModel, compactModels, createModelScores, execSecret, mergeModels, SCORES_TTL_MS } from './model-scores.mjs'
 
 const entry = (slug, intelligence, categories = {}) => ({
   model_id: slug,
@@ -201,5 +201,23 @@ describe('createModelScores', () => {
     expect(JSON.parse(cached).models[0]).toEqual({ slug: 'a', name: 'A', creator: 'Lab', intelligence: 10 })
     const restored = createModelScores({ cacheFile, env: {}, fetchImpl: vi.fn(), readKeychain: async () => '' })
     expect((await restored.get()).models[0].slug).toBe('a')
+  })
+
+  it('scrubs HERMESBOT_VAULT_TOKEN from child execSecret invocations', async () => {
+    const previous = process.env.HERMESBOT_VAULT_TOKEN
+    process.env.HERMESBOT_VAULT_TOKEN = 'vault-admin-secret'
+    try {
+      let seenEnv
+      const out = await execSecret(['/usr/bin/security', 'find-generic-password'], 1000, (_cmd, _args, opts, cb) => {
+        seenEnv = opts.env
+        cb(null, `${KEY}\n`)
+      })
+      expect(out.trim()).toBe(KEY)
+      expect(seenEnv.HERMESBOT_VAULT_TOKEN).toBeUndefined()
+      expect(seenEnv.PATH).toBe(process.env.PATH)
+    } finally {
+      if (previous === undefined) delete process.env.HERMESBOT_VAULT_TOKEN
+      else process.env.HERMESBOT_VAULT_TOKEN = previous
+    }
   })
 })

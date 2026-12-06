@@ -1,5 +1,6 @@
 // One file per conversation, plus the sidebar, the last selection, pending sends and host capabilities.
 // Same idea as a main-process replica store: the renderer paints the file, then the gateway rewrites it.
+import { randomBytes } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -25,9 +26,14 @@ export function createConvCache(dir, { maxBytes = CACHE_MAX_BYTES, now = () => D
 
   async function writeJson(file, value) {
     await ensure()
-    const tmp = `${file}.${process.pid}.tmp`
-    await writeFile(tmp, JSON.stringify(value), { mode: 0o600 })
-    await rename(tmp, file)
+    const tmp = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+    try {
+      await writeFile(tmp, JSON.stringify(value), { mode: 0o600 })
+      await rename(tmp, file)
+    } catch (error) {
+      await rm(tmp, { force: true }).catch(() => {})
+      throw error
+    }
   }
 
   function replicaFile(profile) {
@@ -85,7 +91,7 @@ export function createConvCache(dir, { maxBytes = CACHE_MAX_BYTES, now = () => D
 
     async saveReplica(replica) {
       const file = replicaFile(replica?.profile)
-      if (!file) return false
+      if (!file || !Array.isArray(replica?.messages)) return false
       const messages = replica.messages.slice(-REPLICA_MESSAGES)
       await writeJson(file, {
         v: 1,

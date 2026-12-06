@@ -328,6 +328,22 @@ describe('createLocalGateway', () => {
     expect(received).toHaveLength(8)
     expect(received.every((item) => item.token === TOKEN)).toBe(true)
 
+    let checkCurrent = 0
+    let checkMax = 0
+    const checkLimited = gateway({
+      lsofSockets: async (pid) => {
+        checkCurrent += 1
+        checkMax = Math.max(checkMax, checkCurrent)
+        await new Promise((resolve) => setTimeout(resolve, 40))
+        checkCurrent -= 1
+        return fakeLsof(pid)
+      },
+    })
+    const checks = await Promise.all(Array.from({ length: 10 }, () => checkLimited.check()))
+    expect(checks.every((entry) => entry.ok)).toBe(true)
+    expect(checkMax).toBeGreaterThan(1)
+    expect(checkMax).toBeLessThanOrEqual(3)
+
     const previous = process.env.HERMESBOT_VAULT_TOKEN
     process.env.HERMESBOT_VAULT_TOKEN = 'ab'.repeat(32)
     let seen

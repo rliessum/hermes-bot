@@ -209,6 +209,30 @@ describe('hands-free conversation (voice mode)', () => {
     expect(gate.mayRelisten(inFront)).toBeNull()
   })
 
+  it('credits a relisten only on an uninterrupted speech end, never on interrupted or error events', () => {
+    const gate = createDictationGate({ now: clock().now })
+    gate.noteInput(click)
+    gate.openConversation()
+    // Consume initial conversation credit.
+    expect(gate.mayRelisten(inFront)).not.toBeNull()
+    expect(gate.mayRelisten(inFront)).toBeNull()
+
+    expect(gate.noteSpeechEnd({ type: 'end', id: 1, interrupted: true })).toBe(false)
+    expect(gate.mayRelisten(inFront)).toBeNull()
+
+    expect(gate.noteSpeechEnd({ type: 'error', id: 1, code: 'error_synth' })).toBe(false)
+    expect(gate.mayRelisten(inFront)).toBeNull()
+
+    expect(gate.noteSpeechEnd({ type: 'error', code: 'error_audio' })).toBe(false)
+    expect(gate.mayRelisten(inFront)).toBeNull()
+
+    expect(gate.noteSpeechEnd({ type: 'start', id: 1 })).toBe(false)
+    expect(gate.mayRelisten(inFront)).toBeNull()
+
+    expect(gate.noteSpeechEnd({ type: 'end', id: 1, interrupted: false })).toBe(true)
+    expect(gate.mayRelisten(inFront)).not.toBeNull()
+  })
+
   it('ends after its time, on any blur or hide, and when closed', () => {
     const time = clock()
     const gate = createDictationGate({ now: time.now })

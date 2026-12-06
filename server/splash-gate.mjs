@@ -1,12 +1,13 @@
 import http from 'node:http'
 import { execFile } from 'node:child_process'
 import { URL } from 'node:url'
+import { childEnv } from './child-env.mjs'
 
 let memPressureCache = { at: 0, value: 0.25, inflight: false }
 
-function sysctlPressureLevel() {
+export function sysctlPressureLevel(run = execFile) {
   return new Promise((resolve) => {
-    execFile('sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { timeout: 5000 }, (err, stdout) => {
+    run('sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { timeout: 5000, env: childEnv() }, (err, stdout) => {
       if (err) return resolve(null)
       const n = Number(String(stdout).trim())
       resolve(Number.isFinite(n) ? n : null)
@@ -291,8 +292,39 @@ export function createSplashGate({
     })
   }
 
+  function isLoopbackHostHeader(host) {
+    if (!host) return true
+    return /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i.test(String(host).trim())
+  }
+
+  function isLoopbackOriginHeader(origin) {
+    if (!origin) return true
+    try {
+      const parsed = new URL(origin)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+      const h = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+      return h === '127.0.0.1' || h === 'localhost' || h === '::1'
+    } catch {
+      return false
+    }
+  }
+
   function onRequest(req, res) {
-    const url = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`)
+    if (!isLoopbackHostHeader(req.headers.host) || !isLoopbackOriginHeader(req.headers.origin)) {
+      res.writeHead(403, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff' })
+      res.end(JSON.stringify({ error: 'forbidden_origin' }))
+      req.resume()
+      return
+    }
+    let url
+    try {
+      url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`)
+    } catch {
+      res.writeHead(400, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff' })
+      res.end(JSON.stringify({ error: 'bad_request' }))
+      req.resume()
+      return
+    }
     if (url.pathname === '/gate/status') {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify(status()))

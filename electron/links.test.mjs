@@ -18,7 +18,9 @@ describe('externalUrl', () => {
     expect(externalUrl('http://127.0.0.1:4330/api/media?path=x', APP)).toBeNull()
     expect(externalUrl('http://localhost:4330/', APP)).toBeNull()
     expect(externalUrl('http://[::1]:4330/', APP)).toBeNull()
+    expect(externalUrl('http://[::ffff:127.0.0.1]:4330/', APP)).toBeNull()
     expect(externalUrl('http://127.1:4330/', APP)).toBeNull()
+    expect(externalUrl('https://example.com/', 'not-a-valid-origin')).toBe('https://example.com/')
   })
 
   it('refuses every other scheme', () => {

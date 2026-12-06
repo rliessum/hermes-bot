@@ -36,4 +36,32 @@ describe('wallet store', () => {
     expect(refs[0].last4).toBe('0002')
     expect(refs[0].ref).toMatch(/^hbvault:card:/)
   })
+
+  it('passes raw unquoted arguments to security delete-generic-password in remove()', async () => {
+    const calls = []
+    const keychain = '/tmp/My Keychain/wallet.keychain-db'
+    const store = new WalletStore({
+      keychain,
+      run: async (args) => {
+        calls.push(args)
+        return { code: 0, stdout: '', stderr: '' }
+      },
+    })
+    const id = '12345678-abcd-ef01-2345-6789abcdef01'
+    await store.remove(id)
+    expect(calls).toEqual([
+      ['delete-generic-password', '-s', 'HermesBot Wallet', '-a', id, keychain],
+    ])
+    for (const arg of calls[0]) {
+      expect(arg.startsWith('"')).toBe(false)
+      expect(arg.endsWith('"')).toBe(false)
+    }
+
+    const failing = new WalletStore({
+      keychain,
+      run: async () => ({ code: 44, stdout: '', stderr: 'not found' }),
+    })
+    await expect(failing.remove(id)).rejects.toMatchObject({ status: 404, code: 'origin_not_found' })
+    await expect(failing.remove('BAD_ID!')).rejects.toMatchObject({ status: 400, code: 'invalid_credentials' })
+  })
 })

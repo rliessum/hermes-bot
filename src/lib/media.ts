@@ -37,14 +37,13 @@ const DELIVERY_EXTENSIONS = [
 ]
 
 /**
- * What the app displays. Must stay identical to `MEDIA_TYPES` in `server/index.mjs`.
+ * What the app displays.
  * No SVG (scripts possible), nor formats Chromium cannot play (tiff, avi, mkv, 3gp).
  */
 const PLAYABLE: Record<string, MediaKind> = {
   png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', bmp: 'image', heic: 'image', heif: 'image',
   mp4: 'video', m4v: 'video', mov: 'video', webm: 'video',
   mp3: 'audio', m4a: 'audio', wav: 'audio', ogg: 'audio', opus: 'audio', flac: 'audio',
-  // Opened in a tab beside the chat, through `/api/document`. Must stay identical to the server’s DOCUMENT_TYPES.
   pdf: 'document', html: 'document', htm: 'document', md: 'document', markdown: 'document',
 }
 
@@ -52,7 +51,7 @@ export type DocumentFormat = 'pdf' | 'html' | 'markdown' | 'text'
 
 /**
  * Plain text, shown as is: the prompt or the log of a coding agent, opened from the Subagents panel. Not offered
- * for a file cited in a message, which stays a file. Must stay identical to the server's text DOCUMENT_TYPES.
+ * for a file cited in a message, which stays a file.
  */
 const TEXT_DOCUMENTS = new Set(['txt', 'log'])
 

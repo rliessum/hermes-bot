@@ -77,9 +77,36 @@ def test_forced_release_names_the_epoch_it_saw(home):
         lease.release(None, home, force=True, expect_epoch="3")
 
 
-def test_corrupt_file_reads_as_agent(home):
-    (home / "remote-cua").mkdir()
-    (home / "remote-cua" / "lease.json").write_text("{nope")
+def test_corrupt_or_unreadable_file_fails_closed_as_human(home):
+    write_config(home, MAC_CONFIG)
+    lease_dir = home / "remote-cua"
+    lease_dir.mkdir()
+    target = lease_dir / "lease.json"
+
+    for payload in ("{nope", "", "[]", "null", "{}", '{"holder": "bogus"}'):
+        target.write_text(payload, encoding="utf-8")
+        current = lease.read(home)
+        assert current.holder == lease.HUMAN, payload
+        blocked = lease.pre_tool_call(tool_name="computer_use", args={"action": "capture"})
+        assert blocked is not None and blocked["action"] == "block"
+
+    # Invalid UTF-8 bytes also fail closed rather than raising or admitting the agent.
+    target.write_bytes(b"\xff\xfe\x00")
+    assert lease.read(home).holder == lease.HUMAN
+
+    # Directory in place of lease.json triggers OSError -> fail closed as human.
+    target.unlink()
+    target.mkdir()
+    assert lease.read(home).holder == lease.HUMAN
+    target.rmdir()
+
+    # A corrupt lease blocks unforced release/take, and recovers cleanly via forced release at epoch 0.
+    target.write_text("{nope", encoding="utf-8")
+    with pytest.raises(lease.LeaseConflict) as exc:
+        lease.release("pane-1", home)
+    assert exc.value.code == "not_holder"
+    recovered = lease.release(None, home, force=True, expect_epoch=0)
+    assert recovered.holder == lease.AGENT and recovered.epoch == 1
     assert lease.read(home).holder == lease.AGENT
 
 

@@ -139,7 +139,46 @@ describe('MessageList', () => {
       messages: [message({ id: 'a', role: 'assistant', content: 'Look ![Shot](data:image/png;base64,aaaa)' })],
     }))
     expect(html).not.toContain('<img')
+    expect(html).not.toContain('href=')
     expect(html).toContain('Shot')
+  })
+
+  it('allows only http, https, mailto, #media:, and #bot: in Markdown links and images', () => {
+    const content = [
+      '[Safe](https://example.com/docs)',
+      '[Bare](www.example.com/x)',
+      '[Mail](mailto:a@example.com)',
+      '@iris',
+      'MEDIA:/tmp/photo.png',
+      '[ApiDoc](/api/document?profile=demo&path=/tmp/x.html)',
+      '[ApiExact](/api)',
+      '[Irc](irc://irc.example.com/chan)',
+      '[Ircs](ircs://irc.example.com/chan)',
+      '[Xmpp](xmpp:user@example.com)',
+      '[Js](javascript:alert(1))',
+      '[Data](data:text/html,<script>alert(1)</script>)',
+      '[Blob](blob:http://127.0.0.1:4330/1234)',
+      '[File](file:///etc/passwd)',
+      '![SafeImg](https://example.com/pic.png)',
+      '![ApiImg](/api/document?path=/tmp/x.html)',
+      '![FileImg](file:///etc/passwd)',
+    ].join(' ')
+    const html = renderToStaticMarkup(list({
+      bots: [bot({ slug: 'iris', name: 'Iris' })],
+      messages: [message({ id: 'a', role: 'assistant', content })],
+    }))
+    expect(html).toContain('href="https://example.com/docs"')
+    expect(html).toContain('href="https://www.example.com/x"')
+    expect(html).toContain('href="mailto:a@example.com"')
+    expect(html).toContain('href="https://example.com/pic.png"')
+    expect(html).toContain('mention-chip')
+    expect(html).toContain('/api/media?')
+    for (const forbidden of ['/api/document', 'href="/api"', 'irc:', 'ircs:', 'xmpp:', 'javascript:', 'data:', 'blob:', 'file:']) {
+      expect(html).not.toContain(forbidden)
+    }
+    for (const label of ['ApiDoc', 'ApiExact', 'Irc', 'Ircs', 'Xmpp', 'Js', 'Data', 'Blob', 'File', 'ApiImg', 'FileImg']) {
+      expect(html).toContain(`<span>${label}</span>`)
+    }
   })
 
   it('renders a note between bots without a mail card or a tweet card, media kept', () => {

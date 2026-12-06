@@ -100,12 +100,13 @@ function rejectPath(raw) {
  * The file to stream, or a refusal. `status === 404` means it is not on this machine (relay it).
  * An existing file outside the allowlist, or a symlink whose target leaves the allowlist, is 403.
  */
-export async function resolveVideoFile(rawPath, roots, { home = os.homedir(), fsStat = stat, fsRealpath = realpath, types = VIDEO_CONTENT_TYPES } = {}) {
+export async function resolveVideoFile(rawPath, roots, { home = os.homedir(), fsStat = stat, fsRealpath = realpath, types = VIDEO_CONTENT_TYPES, allowRemoteFallback = true } = {}) {
   const invalid = rejectPath(rawPath)
   if (invalid) return { ok: false, status: 400, error: invalid }
   const expanded = path.resolve(expandHome(rawPath.trim(), home))
   const rootList = (Array.isArray(roots) ? roots : []).map((root) => path.resolve(root))
   const listed = rootList.some((root) => pathWithin(root, expanded))
+  if (!allowRemoteFallback && !listed) return { ok: false, status: 403, error: 'media_forbidden' }
   let info
   try {
     info = await fsStat(expanded)
@@ -158,8 +159,12 @@ export function videoRouteDecision({ authed, opened }) {
   return { action: 'deny', status: opened?.status || 400, error: opened?.error || 'invalid_path' }
 }
 
-function inlineName(file) {
-  return path.basename(file).replace(/["\r\n\\]/g, '') || 'video'
+function inlineDisposition(file) {
+  const raw = path.basename(file).replace(/[\u0000-\u001f\u007f"\\]/g, '') || 'video'
+  const ascii = raw.replace(/[^\x20-\x7e]/g, '_').replace(/^_+$/, '') || 'video'
+  if (ascii === raw) return `inline; filename="${ascii}"`
+  const encoded = encodeURIComponent(raw).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+  return `inline; filename="${ascii}"; filename*=UTF-8''${encoded}`
 }
 
 /** GET/HEAD with Range. `opened` is the result of `resolveVideoFile`. */
@@ -172,6 +177,9 @@ export function serveVideoFile(request, response, opened) {
       'Accept-Ranges': 'bytes',
       'Content-Range': `bytes */${range.size}`,
       'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox; frame-ancestors 'none'",
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'Referrer-Policy': 'no-referrer',
     })
     return response.end()
   }
@@ -180,8 +188,11 @@ export function serveVideoFile(request, response, opened) {
     'Content-Type': opened.contentType,
     'Content-Length': String(length),
     'Accept-Ranges': 'bytes',
-    'Content-Disposition': `inline; filename="${inlineName(opened.file)}"`,
+    'Content-Disposition': inlineDisposition(opened.file),
     'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox; frame-ancestors 'none'",
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Referrer-Policy': 'no-referrer',
     'Cache-Control': 'private, no-store',
   }
   if (range.partial) headers['Content-Range'] = `bytes ${range.start}-${range.end}/${opened.size}`

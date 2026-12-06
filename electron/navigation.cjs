@@ -1,6 +1,6 @@
 // Which navigations the app window may follow.
 //
-// The main frame stays on this app (`origin` + a path), the same rule as `will-navigate`.
+// The main frame stays on this app (`origin` + a non-`/api/` path), the same rule as `will-navigate`.
 // A subframe (the document tab) may load only `/api/document` on that origin. Two exceptions
 // keep the PDF plugin working: Electron's built-in PDF viewer, and `about:blank`. The PDF
 // iframe is not sandboxed; a sandbox would stop that plugin. Everything else is cancelled,
@@ -10,6 +10,17 @@ const PDF_VIEWER_PREFIX = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/'
 
 function isOwnPage(url, origin) {
   return typeof url === 'string' && typeof origin === 'string' && origin.length > 0 && url.startsWith(`${origin}/`)
+}
+
+function isApiPathname(pathname) {
+  let decoded = pathname
+  try {
+    decoded = decodeURIComponent(pathname)
+  } catch {
+    return true
+  }
+  const normalized = decoded.replace(/^\/+/, '/')
+  return normalized === '/api' || normalized.startsWith('/api/')
 }
 
 function isAboutBlank(url) {
@@ -32,7 +43,13 @@ function isDocumentRoute(url, origin) {
 }
 
 function allowsMainFrameNavigation(url, origin) {
-  return isOwnPage(url, origin)
+  if (!isOwnPage(url, origin)) return false
+  try {
+    const parsed = new URL(url)
+    return parsed.origin === origin && !isApiPathname(parsed.pathname)
+  } catch {
+    return false
+  }
 }
 
 function allowsSubframeNavigation(url, origin) {

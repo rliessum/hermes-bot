@@ -7,11 +7,16 @@
 // browser holding one of its URLs is a needless copy of a local, signed-in address.
 
 const EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '0.0.0.0'])
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '0.0.0.0', '[::ffff:127.0.0.1]', '[::ffff:7f00:1]'])
 
 /** True for a URL served by the app's own local server, whatever loopback name it uses. */
 function isAppUrl(url, appOrigin) {
-  const app = new URL(appOrigin)
+  let app
+  try {
+    app = new URL(appOrigin)
+  } catch {
+    return false
+  }
   if (url.origin === app.origin) return true
   const port = (value) => value.port || (value.protocol === 'https:' ? '443' : '80')
   return LOOPBACK_HOSTS.has(url.hostname) && LOOPBACK_HOSTS.has(app.hostname) && port(url) === port(app)

@@ -57,14 +57,15 @@ REMOTE_BIN = "/Users/test/.hermes/tools/cua-driver-0.21.0-darwin-arm64/cua-drive
 REMOTE_APP = "/Users/test/.hermes/tools/cua-driver-0.21.0-darwin-arm64/CuaDriver.app"
 
 
-def discovery_stdout(*, bin_path: str = REMOTE_BIN, app: str = REMOTE_APP, ident: str = "com.trycua.driver",
-                     team: str = "YCK386LBJ7", manifest: str = MANIFEST_OK, no_overlay: bool = True,
-                     me: str = "you", console: str = "you") -> str:
+def discovery_stdout(*, bin_path: str = REMOTE_BIN, app: str = REMOTE_APP, sig_valid: bool = True,
+                     ident: str = "com.trycua.driver", team: str = "YCK386LBJ7", manifest: str = MANIFEST_OK,
+                     no_overlay: bool = True, me: str = "you", console: str = "you") -> str:
     lines = [f"RCUA:me={me}", f"RCUA:console_user={console}", f"RCUA:bin={bin_path}"]
     if bin_path:
         lines += [f"RCUA:app={app}"]
         if app:
-            lines += [f"RCUA:sig_Identifier={ident}", f"RCUA:sig_TeamIdentifier={team}"]
+            lines += [f"RCUA:sig_valid={1 if sig_valid else 0}", f"RCUA:sig_Identifier={ident}",
+                      f"RCUA:sig_TeamIdentifier={team}"]
         lines += [f"RCUA:no_overlay={1 if no_overlay else 0}", "RCUA:manifest-begin", manifest, "", "RCUA:manifest-end"]
     lines.append("RCUA:end=1")
     return "\n".join(lines) + "\n"

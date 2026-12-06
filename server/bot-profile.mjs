@@ -7,7 +7,12 @@ export const SOUL_MAX_BYTES = 96 * 1024
 export const TEMPLATE_MAX_BYTES = 256 * 1024
 
 const SECRET_KEY = /(password|secret|token|api[_-]?key|private[_-]?key|credential|auth)/i
-const SECRET_VALUE = /^sk-[A-Za-z0-9]{8,}$|^[A-Za-z0-9+/]{32,}={0,2}$/
+const SECRET_VALUE = /^(?:sk-[A-Za-z0-9_-]{8,}|xox[baprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{30,}|\d{8,10}:[A-Za-z0-9_-]{30,}|[A-Za-z0-9+/]{32,}={0,2})$/
+const INLINE_SECRET = /\b(?:sk-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{30,}|\d{8,10}:[A-Za-z0-9_-]{30,})\b/g
+
+function redactInlineSecrets(text) {
+  return String(text || '').replace(INLINE_SECRET, '[redacted]')
+}
 
 export function soulPath(slug) {
   return `~/.hermes/profiles/${slug}/SOUL.md`
@@ -18,7 +23,7 @@ export function sanitizeExport(value, depth = 0) {
   if (value === null || value === undefined) return value
   if (typeof value === 'string') {
     if (SECRET_VALUE.test(value.trim())) return '[redacted]'
-    return value
+    return redactInlineSecrets(value)
   }
   if (typeof value === 'number' || typeof value === 'boolean') return value
   if (Array.isArray(value)) return value.slice(0, 200).map((item) => sanitizeExport(item, depth + 1))
@@ -38,7 +43,7 @@ export function exportTemplate({ slug, soul, config, card }) {
     version: 1,
     profile: slug,
     exported_at: new Date().toISOString(),
-    soul: String(soul || ''),
+    soul: redactInlineSecrets(soul),
     config: sanitizeExport({
       model: config?.model,
       toolsets: config?.toolsets,

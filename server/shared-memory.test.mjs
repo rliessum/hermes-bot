@@ -52,7 +52,24 @@ describe('shared memory', () => {
   it('initialise le magasin sur disque', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'hb-memory-'))
     await ensureStore(dir)
-    const parsed = parseMemoryFile(await import('node:fs/promises').then((m) => m.readFile(path.join(dir, 'profile.md'), 'utf8')), 'profile')
+    const { readFile, stat } = await import('node:fs/promises')
+    const profilePath = path.join(dir, 'profile.md')
+    const parsed = parseMemoryFile(await readFile(profilePath, 'utf8'), 'profile')
     expect(parsed.text.startsWith('# Profile')).toBe(true)
+    expect((await stat(profilePath)).mode & 0o077).toBe(0)
+  })
+
+  it('assainit les métadonnées contre les sauts de ligne et la fermeture de commentaire HTML', () => {
+    const formatted = formatEntry({
+      title: 'Note\n## Injected',
+      date: '2026-12-06 --> bad',
+      source: 'user | forged -->',
+      body: 'Body text',
+    })
+    expect(formatted).not.toContain('--> bad')
+    expect(formatted).not.toContain('\n## Injected')
+    const parsed = parseMemoryFile(`# Rules\n\n${formatted}`, 'rules')
+    expect(parsed.entries).toHaveLength(1)
+    expect(parsed.entries[0].title).toBe('Note ## Injected')
   })
 })

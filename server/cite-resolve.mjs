@@ -5,6 +5,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { readdir, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { childEnv } from './child-env.mjs'
 import { expandHome, pathWithin, resolveVideoFile } from './video-stream.mjs'
 
 const CACHE_MAX = 200
@@ -75,9 +76,9 @@ function uniqueByFile(opened) {
   return [...seen.values()]
 }
 
-async function tryFile(candidate, roots, { home, fsStat, fsRealpath, types }) {
+async function tryFile(candidate, roots, { home, fsStat, fsRealpath, types, allowRemoteFallback = true }) {
   if (!candidate || !path.isAbsolute(candidate)) return null
-  const opened = await resolveVideoFile(candidate, roots, { home, fsStat, fsRealpath, types })
+  const opened = await resolveVideoFile(candidate, roots, { home, fsStat, fsRealpath, types, allowRemoteFallback })
   return opened.ok ? opened : null
 }
 
@@ -91,7 +92,7 @@ function runCapture(command, args, timeoutMs) {
       resolve(value)
     }
     try {
-      child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+      child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], env: childEnv() })
     } catch (error) {
       finish({ code: -1, out: '', error: error?.code || 'spawn' })
       return
@@ -121,7 +122,7 @@ function runCapture(command, args, timeoutMs) {
  */
 export async function searchBasename(name, roots, { timeoutMs = SEARCH_TIMEOUT_MS, platform = process.platform, run = runCapture } = {}) {
   const started = Date.now()
-  if (!name || name.includes('/') || name.includes('\\') || name.includes('"') || name.includes('..')) return []
+  if (!name || name.includes('/') || name.includes('\\') || name.includes('"') || name.includes('..') || name.includes('*') || name.includes('?')) return []
   let indexed = null
   if (platform === 'darwin') {
     const query = `kMDItemFSName == "${name}"c`
@@ -218,7 +219,12 @@ export function workspacesForProfile(profile, { hermesHome, home, now = Date.now
   for (const dir of [session, configured]) {
     if (dir && !list.includes(dir)) list.push(dir)
   }
+  if (workspaceCache.has(key)) workspaceCache.delete(key)
   workspaceCache.set(key, { at: now, list })
+  while (workspaceCache.size > CACHE_MAX) {
+    const oldest = workspaceCache.keys().next().value
+    workspaceCache.delete(oldest)
+  }
   return list
 }
 
@@ -228,7 +234,7 @@ function sessionCwd(hermesHome, profile) {
   const sql = `SELECT cwd FROM sessions WHERE profile_name = '${profile}' AND IFNULL(archived,0) = 0 AND cwd GLOB '/*' ORDER BY CASE WHEN title = 'Bot Chat' THEN 0 ELSE 1 END, IFNULL(last_activity_at,0) DESC LIMIT 1;`
   let result
   try {
-    result = spawnSync('sqlite3', ['-readonly', db, sql], { timeout: 800, encoding: 'utf8' })
+    result = spawnSync('sqlite3', ['-readonly', db, sql], { timeout: 800, encoding: 'utf8', env: childEnv() })
   } catch {
     return ''
   }
@@ -264,12 +270,13 @@ export async function resolveCitedFile(raw, {
   fsStat = stat,
   fsRealpath = realpath,
   search = searchBasename,
+  allowRemoteFallback = true,
 } = {}) {
   if (hasParentSegment(raw)) return { ok: false, status: 400, error: 'invalid_path' }
   const kind = classify(raw)
   if (kind === 'invalid') return { ok: false, status: 400, error: 'invalid_path' }
   const rootList = (Array.isArray(roots) ? roots : []).map((root) => path.resolve(root))
-  if (kind === 'absolute') return resolveVideoFile(raw, rootList, { home, fsStat, fsRealpath, types })
+  if (kind === 'absolute') return resolveVideoFile(raw, rootList, { home, fsStat, fsRealpath, types, allowRemoteFallback })
 
   const text = raw.trim()
   const extension = path.extname(text).slice(1).toLowerCase()
@@ -278,11 +285,11 @@ export async function resolveCitedFile(raw, {
   const cached = recall(cacheKey)
   if (cached) {
     if (!cached.ok) return cached
-    const fresh = await tryFile(cached.file, rootList, { home, fsStat, fsRealpath, types })
+    const fresh = await tryFile(cached.file, rootList, { home, fsStat, fsRealpath, types, allowRemoteFallback })
     if (fresh && fresh.size === cached.size && fresh.mtimeMs === cached.mtimeMs) return fresh
   }
 
-  const open = (candidate) => tryFile(candidate, rootList, { home, fsStat, fsRealpath, types })
+  const open = (candidate) => tryFile(candidate, rootList, { home, fsStat, fsRealpath, types, allowRemoteFallback })
   for (const workspace of workspaces) {
     if (typeof workspace !== 'string' || !path.isAbsolute(workspace)) continue
     const opened = await open(path.resolve(workspace, text))

@@ -8,6 +8,7 @@ const { execFile, spawn } = require('node:child_process')
 const { randomBytes } = require('node:crypto')
 const path = require('node:path')
 const http = require('node:http')
+const https = require('node:https')
 const { pathToFileURL } = require('node:url')
 const fs = require('node:fs')
 
@@ -20,7 +21,7 @@ const { createDictationGate } = require('./dictation-gate.cjs')
 const { revealMedia } = require('./reveal-media.cjs')
 const { readEncrypted, writeEncrypted } = require('./encrypted-store.cjs')
 const { guardNavigation } = require('./navigation.cjs')
-const { grantPermission, grantDevicePermission } = require('./permissions.cjs')
+const { grantPermission, grantDevicePermission, isAppDocument } = require('./permissions.cjs')
 const { sshForwardArgs, stopTunnel } = require('./ssh-tunnel.cjs')
 const { adoptEnvironmentVaultToken, currentVaultToken, envWithoutVaultToken, rememberVaultToken } = require('./vault-token.cjs')
 const os = require('node:os')
@@ -116,10 +117,17 @@ function configureSessionPersistence() {
 
 function hermesReady() {
   return new Promise((resolve) => {
-    const request = http.get(`${HERMES_ORIGIN}/api/auth/providers`, { timeout: 1500 }, (response) => {
-      response.resume()
-      resolve(response.statusCode < 500)
-    })
+    const transport = HERMES_ORIGIN.startsWith('https:') ? https : http
+    let request
+    try {
+      request = transport.get(`${HERMES_ORIGIN}/api/auth/providers`, { timeout: 3000 }, (response) => {
+        response.resume()
+        resolve(response.statusCode < 500)
+      })
+    } catch {
+      resolve(false)
+      return
+    }
     request.on('error', () => resolve(false))
     request.on('timeout', () => { request.destroy(); resolve(false) })
   })
@@ -170,7 +178,7 @@ function openVaultTunnel() {
 function fetchVaultToken() {
   if (/^[0-9a-f]{64}$/.test(currentVaultToken())) return
   execFile('/usr/bin/ssh', [
-    '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '--', SSH_HOST, 'cat',
+    '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ClearAllForwardings=yes', '--', SSH_HOST, 'cat',
     '"Library/Application Support/HermesBot/vault-admin.token"',
   ], { timeout: 15_000, env: tunnelChildEnv() }, (error, stdout) => {
     if (!error) rememberVaultToken(String(stdout || '').trim())
@@ -230,8 +238,8 @@ let microphoneOpen = false
 const speech = createSpeech({
   helperPath: DICTATION_HELPER,
   onEvent: (event) => {
-    // A reply spoken to its end (or failed) lets the hands-free conversation listen once more.
-    if (event.type === 'end' || (event.type === 'error' && event.id !== undefined)) dictationGate?.noteSpeechEnd()
+    // Only a reply spoken to its end (uninterrupted) lets the hands-free conversation listen once more.
+    if (event.type === 'end' && event.interrupted === false) dictationGate?.noteSpeechEnd(event)
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('hermes-bot:speech-event', event)
   },
 })
@@ -242,12 +250,14 @@ function installPermissionHandlers(ses) {
       origin: ORIGIN,
       isMainFrame: details?.isMainFrame === true,
       requestingUrl: details?.requestingUrl,
+      requestingOrigin: details?.requestingOrigin ?? details?.origin,
     }))
   })
-  ses.setPermissionCheckHandler((_webContents, permission, _requestingOrigin, details) => grantPermission(permission, {
+  ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin, details) => grantPermission(permission, {
     origin: ORIGIN,
     isMainFrame: details?.isMainFrame === true,
     requestingUrl: details?.requestingUrl,
+    requestingOrigin: requestingOrigin ?? '',
   }))
   ses.setDevicePermissionHandler(() => grantDevicePermission())
 }
@@ -315,6 +325,7 @@ async function createWindow() {
     openOutside(url)
     return { action: 'deny' }
   })
+  mainWindow.webContents.on('will-attach-webview', (event) => event.preventDefault())
   // Nothing replaces the app's page: a file dropped outside the drop zone stays put, and a link clicked in the
   // app's own page without a target opens outside, like the chat's links. A redirect is held to the same rule.
   // A document iframe may load only /api/document, plus the PDF viewer and about:blank (navigation.cjs).
@@ -341,7 +352,17 @@ async function createWindow() {
   // The key rides on one request only, from this window, and never reaches the page's own code.
   ses.webRequest.onBeforeSendHeaders({ urls: [`${ORIGIN}/api/auth/local`] }, (details, callback) => {
     const headers = { ...details.requestHeaders }
-    if (localKey && mainWindow && details.webContentsId === mainWindow.webContents.id) headers['X-HermesBot-Local-Key'] = localKey
+    if (
+      localKey
+      && mainWindow
+      && details.webContentsId === mainWindow.webContents.id
+      && details.method === 'POST'
+      && details.frame
+      && !details.frame.parent
+      && details.frame.origin === ORIGIN
+    ) {
+      headers['X-HermesBot-Local-Key'] = localKey
+    }
     callback({ requestHeaders: headers })
   })
   // Dictation: a deliberate press in this window, seen here, is what may open a session: a click,
@@ -390,7 +411,8 @@ function fromWindow(event) {
   return Boolean(mainWindow)
     && event.sender === mainWindow.webContents
     && Boolean(event.senderFrame) && !event.senderFrame.parent
-    && event.senderFrame.url.startsWith(`${ORIGIN}/`)
+    && event.senderFrame.origin === ORIGIN
+    && isAppDocument(event.senderFrame.url, ORIGIN)
 }
 
 ipcMain.handle('hermes-bot:restart-tunnel', (event) => {

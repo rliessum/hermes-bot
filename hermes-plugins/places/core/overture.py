@@ -140,6 +140,14 @@ class JsonlAdapter:
         return pois, now_iso
 
 
+def _sql_parquet_path(path: Path) -> str:
+    """Escape ``path`` for a single-quoted DuckDB SQL string literal; reject control chars / null bytes."""
+    raw = str(path)
+    if any(ord(ch) < 32 or ord(ch) == 127 or (0x80 <= ord(ch) <= 0x9F) for ch in raw):
+        raise AdapterUnavailable("geoparquet path contains control characters")
+    return raw.replace("'", "''")
+
+
 class GeoParquetAdapter:
     """Optional DuckDB-backed adapter over a local Overture GeoParquet extract."""
 
@@ -155,6 +163,7 @@ class GeoParquetAdapter:
 
     def available(self) -> tuple[bool, str]:
         try:
+            sql_path = _sql_parquet_path(self.path)
             duckdb = self._duckdb()
         except AdapterUnavailable as exc:
             return False, str(exc)
@@ -164,7 +173,7 @@ class GeoParquetAdapter:
             con = duckdb.connect(database=":memory:")
             try:
                 cols = {row[0] for row in con.execute(
-                    f"DESCRIBE SELECT * FROM parquet_scan('{self.path}')").fetchall()}
+                    f"DESCRIBE SELECT * FROM parquet_scan('{sql_path}')").fetchall()}
             finally:
                 con.close()
         except Exception as exc:  # duckdb raises its own Error hierarchy
@@ -177,6 +186,7 @@ class GeoParquetAdapter:
 
     def search(self, category: str, lat: float, lon: float, radius_m: float,
                now_iso: str) -> tuple[list[dict], str]:
+        sql_path = _sql_parquet_path(self.path)
         ok, reason = self.available()
         if not ok:
             raise AdapterUnavailable(reason)
@@ -194,12 +204,12 @@ class GeoParquetAdapter:
             con = duckdb.connect(database=":memory:")
             try:
                 cols = {row[0]: row[1] for row in con.execute(
-                    f"DESCRIBE SELECT * FROM parquet_scan('{self.path}')").fetchall()}
+                    f"DESCRIBE SELECT * FROM parquet_scan('{sql_path}')").fetchall()}
                 lat_col = "latitude" if "latitude" in cols else "lat"
                 lon_col = "longitude" if "longitude" in cols else "lon"
                 rows = con.execute(
                     f"SELECT id, name, category, {lat_col}, {lon_col} "
-                    f"FROM parquet_scan('{self.path}') "
+                    f"FROM parquet_scan('{sql_path}') "
                     f"WHERE {lat_col} BETWEEN {lat_lo} AND {lat_hi} "
                     f"AND {lon_col} BETWEEN {lon_lo} AND {lon_hi} "
                     f"AND lower(category) IN ({categories}) LIMIT 200"

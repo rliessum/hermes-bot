@@ -43,4 +43,16 @@ describe('conversation replica store', () => {
     const left = await stat(path.join(dir, 'replicas', 'new.json'))
     expect(left.isFile()).toBe(true)
   })
+
+  it('rejects malformed non-array messages and handles concurrent writes safely', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'conv-cache-'))
+    const cache = createConvCache(dir)
+    expect(await cache.saveReplica({ profile: 'alpha', messages: 'not-an-array' })).toBe(false)
+    const results = await Promise.all([
+      cache.saveSelection('alpha'),
+      cache.saveSelection('beta'),
+      cache.saveRoster([{ slug: 'alpha', name: 'Alpha' }]),
+    ])
+    expect(results).toEqual([true, true, true])
+  })
 })

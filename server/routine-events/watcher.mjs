@@ -1,3 +1,5 @@
+import { sanitizePayloadText } from './payload.mjs'
+
 export function startEmailWatcher({ store, adapter, fire, fetchGateway, pollMs = 60_000 }) {
   let timer = null
   let busy = false
@@ -19,7 +21,10 @@ export function startEmailWatcher({ store, adapter, fire, fetchGateway, pollMs =
           continue
         }
         for (const mail of fresh.slice(0, 5)) {
-          const body = [`From: ${mail.from || ''}`, `Subject: ${mail.subject || ''}`, '', mail.snippet || ''].join('\n')
+          const from = sanitizePayloadText(String(mail.from || '').replace(/[\r\n]+/g, ' '))
+          const subject = sanitizePayloadText(String(mail.subject || '').replace(/[\r\n]+/g, ' '))
+          const snippet = sanitizePayloadText(mail.snippet || '')
+          const body = sanitizePayloadText([`From: ${from}`, `Subject: ${subject}`, '', snippet].join('\n'))
           await fire({
             fetchGateway,
             profile: hook.profile,

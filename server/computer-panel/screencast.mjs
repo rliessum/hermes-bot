@@ -3,6 +3,9 @@ import { ComputerPanelError } from './errors.mjs'
 import { listPages, pageMeta, pickPage } from './chrome.mjs'
 
 const SCREENCAST = { format: 'jpeg', quality: 35, everyNthFrame: 2, maxWidth: 960, maxHeight: 720 }
+const MOUSE_TYPES = new Set(['mousePressed', 'mouseReleased', 'mouseMoved', 'mouseWheel'])
+const MOUSE_BUTTONS = new Set(['none', 'left', 'middle', 'right', 'back', 'forward'])
+const KEY_TYPES = new Set(['keyDown', 'keyUp', 'rawKeyDown', 'char'])
 
 export class ScreencastSession {
   constructor(origin, { onFrame, onMeta, onIdle } = {}) {
@@ -75,6 +78,7 @@ export class ScreencastSession {
 
   async dispatchMouse({ type, x, y, button = 'left', clickCount = 1, deltaX = 0, deltaY = 0 }) {
     if (!this.connection) throw new ComputerPanelError('not_streaming', 409)
+    if (!MOUSE_TYPES.has(type) || !MOUSE_BUTTONS.has(button)) throw new ComputerPanelError('invalid_request', 400)
     const scaleX = this.viewport.width
     const scaleY = this.viewport.height
     const px = Math.max(0, Math.min(scaleX, Number(x) || 0))
@@ -96,6 +100,7 @@ export class ScreencastSession {
 
   async dispatchKey({ type, key, text = '', code = '', modifiers = 0 }) {
     if (!this.connection) throw new ComputerPanelError('not_streaming', 409)
+    if (!KEY_TYPES.has(type)) throw new ComputerPanelError('invalid_request', 400)
     await this.connection.call('Input.dispatchKeyEvent', {
       type,
       key: key || text,

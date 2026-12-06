@@ -4,17 +4,18 @@ import fuses from './fuses.cjs'
 const { FuseV1Options, FuseVersion, afterPackDarwin, flipPackagedFuses, packagedFuseConfig } = fuses
 
 describe('packaged Electron fuses', () => {
-  it('disables RunAsNode, NODE_OPTIONS, and --inspect, and leaves the asar fuses unset', () => {
+  it('disables RunAsNode, NODE_OPTIONS, --inspect, and extra file privileges, enables cookie encryption, and leaves asar fuses unset', () => {
     const config = packagedFuseConfig()
     expect(config.version).toBe(FuseVersion.V1)
     expect(config.resetAdHocDarwinSignature).toBe(true)
     expect(config[FuseV1Options.RunAsNode]).toBe(false)
     expect(config[FuseV1Options.EnableNodeOptionsEnvironmentVariable]).toBe(false)
     expect(config[FuseV1Options.EnableNodeCliInspectArguments]).toBe(false)
+    expect(config[FuseV1Options.GrantFileProtocolExtraPrivileges]).toBe(false)
+    expect(config[FuseV1Options.EnableCookieEncryption]).toBe(true)
     expect(config[FuseV1Options.OnlyLoadAppFromAsar]).toBeUndefined()
     expect(config[FuseV1Options.EnableEmbeddedAsarIntegrityValidation]).toBeUndefined()
-    expect(config[FuseV1Options.EnableCookieEncryption]).toBeUndefined()
-    expect(Object.keys(config)).toHaveLength(5)
+    expect(Object.keys(config)).toHaveLength(7)
   })
 
   it('passes that map to @electron/fuses', async () => {

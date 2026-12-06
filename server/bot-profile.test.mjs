@@ -35,4 +35,18 @@ describe('bot profile', () => {
     expect(toolsetsFromConfig({ toolsets: { enabled: ['web'], disabled: ['places'] } })).toEqual({ enabled: ['web'], disabled: ['places'] })
     expect(toolsetsBody({ enabled: ['web', 'web'], disabled: [] })).toEqual({ config: { toolsets: { enabled: ['web'], disabled: [] } } })
   })
+
+  it('redacts Slack, GitHub, Telegram, and inline SOUL secrets on export', () => {
+    const payload = exportTemplate({
+      slug: 'nova',
+      soul: 'Use xoxb-1234567890-abcdefghijk and ghp_abcdefghijklmnopqrstuvwxyz123456',
+      config: { model: { provider: 'p', default: 'm' } },
+      card: { note: 'bot 123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890', xapp: 'xapp-1-A1234567890-abcdef' },
+    })
+    expect(payload.soul).not.toContain('xoxb-')
+    expect(payload.soul).not.toContain('ghp_')
+    expect(payload.soul).toContain('[redacted]')
+    expect(payload.card.note).not.toContain('123456789:')
+    expect(payload.card.xapp).toBe('[redacted]')
+  })
 })

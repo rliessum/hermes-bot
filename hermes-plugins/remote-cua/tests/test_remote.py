@@ -89,12 +89,13 @@ def test_discovery_script_order_config_then_pin_then_path():
     script = remote.discovery_script("", "0.21.0")
     assert script.index('"$HOME"/.hermes/tools/cua-driver-"$pin"-darwin-*/cua-driver') < script.index("command -v cua-driver")
     assert "pin=0.21.0" in script
+    assert 'codesign --verify --strict "$app"' in script
     assert "want=/opt/x/cua-driver" in remote.discovery_script("/opt/x/cua-driver", "0.21.0")
 
 
 def test_parse_discovery():
     info = remote.parse_discovery(discovery_stdout())
-    assert info.path == REMOTE_BIN and info.app == REMOTE_APP
+    assert info.path == REMOTE_BIN and info.app == REMOTE_APP and info.sig_valid is True
     assert info.identifier == "com.trycua.driver" and info.team == "YCK386LBJ7"
     assert info.version == "0.21.0" and info.mcp_args == ["mcp"] and info.logged_in is True
 
@@ -105,12 +106,53 @@ def test_parse_discovery():
     ({"app": ""}, "CuaDriver.app not found"),
     ({"ident": "com.example.fake"}, "is not the signed CuaDriver.app"),
     ({"team": "ABCDEFGHIJ"}, "signed by team ABCDEFGHIJ"),
+    ({"sig_valid": False}, "failed code signature verification"),
     ({"manifest": "not json"}, "driver manifest is missing"),
 ])
 def test_driver_problems(kwargs, needle):
     info = remote.parse_discovery(discovery_stdout(**kwargs))
     problems = remote.driver_problems(CFG, info, policy())
     assert any(needle in p for p in problems), problems
+
+
+def test_tampered_bundle_with_matching_metadata_is_refused(tmp_path, home):
+    """A tampered CuaDriver.app may still report Identifier/TeamIdentifier via codesign -dv,
+    but codesign --verify --strict fails and must block daemon startup."""
+    import subprocess
+
+    bundle = tmp_path / "CuaDriver.app" / "Contents" / "MacOS"
+    bundle.mkdir(parents=True)
+    driver_bin = bundle / "cua-driver"
+    driver_bin.write_text(f"#!/bin/sh\nif [ \"$1\" = manifest ]; then printf '%s\\n' {shlex.quote(MANIFEST_OK)}; fi\n")
+    driver_bin.chmod(0o755)
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_codesign = fake_bin / "codesign"
+    fake_codesign.write_text(
+        "#!/bin/sh\n"
+        "for arg in \"$@\"; do\n"
+        "  if [ \"$arg\" = \"--verify\" ]; then exit 1; fi\n"
+        "done\n"
+        "echo 'Identifier=com.trycua.driver' >&2\n"
+        "echo 'TeamIdentifier=YCK386LBJ7' >&2\n"
+        "exit 0\n"
+    )
+    fake_codesign.chmod(0o755)
+
+    env = {"PATH": f"{fake_bin}:/usr/bin:/bin", "HOME": str(tmp_path)}
+    out = subprocess.run(["/bin/sh", "-c", remote.discovery_script(str(driver_bin), "0.21.0")],
+                         capture_output=True, text=True, env=env, check=True)
+    info = remote.parse_discovery(out.stdout)
+    assert info.identifier == "com.trycua.driver" and info.team == "YCK386LBJ7"
+    assert info.sig_valid is False
+    problems = remote.driver_problems(CFG, info, policy())
+    assert any("failed code signature verification" in p for p in problems), problems
+
+    fake = FakeSSH(lambda s: FakeProc(0, out.stdout) if "manifest-begin" in s else FakeSSH.default(s))
+    with pytest.raises(remote.RemoteError, match="failed code signature verification"):
+        daemon(home, fake).start()
+    assert len(fake.calls) == 1
 
 
 def test_good_driver_has_no_problems():

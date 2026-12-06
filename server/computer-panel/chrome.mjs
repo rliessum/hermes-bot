@@ -69,13 +69,19 @@ export function cdpTargetForBot(turns, driver) {
   return turns.find((turn) => turn.owner === owner)?.targetId || ''
 }
 
+const MAX_META_URL = 2048
+const MAX_META_TITLE = 256
+
 export async function pageMeta(connection) {
   const result = await connection.call('Runtime.evaluate', {
-    expression: '({ url: location.href, title: document.title })',
+    expression: '({ url: String(location.href || "").slice(0, 2048), title: String(document.title || "").slice(0, 256) })',
     returnByValue: true,
     awaitPromise: false,
   })
   const value = result.result?.value
   if (!value || typeof value !== 'object') return { url: '', title: '' }
-  return { url: String(value.url || ''), title: String(value.title || '') }
+  return {
+    url: String(value.url || '').slice(0, MAX_META_URL),
+    title: String(value.title || '').slice(0, MAX_META_TITLE),
+  }
 }

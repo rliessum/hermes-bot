@@ -25,7 +25,13 @@ const CONTROL = /[\u0000-\u001f\u007f]/
 // Bidirectional overrides could make a login shown on a card read like another site.
 const BIDI = /[\u202a-\u202e\u2066-\u2069]/
 
-export const defaultKeychain = () => process.env.HERMESBOT_KEYCHAIN || path.join(os.homedir(), 'Library/Keychains/login.keychain-db')
+const SECURITY_MAX_OUTPUT = 4 * 1024 * 1024
+
+export const defaultKeychain = () => {
+  const configured = process.env.HERMESBOT_KEYCHAIN
+  if (configured && !CONTROL.test(configured) && !BIDI.test(configured)) return configured
+  return path.join(os.homedir(), 'Library/Keychains/login.keychain-db')
+}
 
 /** Runs `security`. `input` goes to the standard input. Never rejects: the exit code is what counts. */
 export function runSecurity(args, input = '', timeoutMs = 15_000) {
@@ -33,11 +39,18 @@ export function runSecurity(args, input = '', timeoutMs = 15_000) {
     const child = spawn(SECURITY, args, { stdio: ['pipe', 'pipe', 'pipe'] })
     let stdout = ''
     let stderr = ''
+    let capped = false
     const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs)
-    child.stdout.on('data', (chunk) => { stdout += chunk })
-    child.stderr.on('data', (chunk) => { stderr += chunk })
+    child.stdout.on('data', (chunk) => {
+      if (stdout.length < SECURITY_MAX_OUTPUT) stdout += chunk
+      else if (!capped) { capped = true; child.kill('SIGKILL') }
+    })
+    child.stderr.on('data', (chunk) => {
+      if (stderr.length < SECURITY_MAX_OUTPUT) stderr += chunk
+      else if (!capped) { capped = true; child.kill('SIGKILL') }
+    })
     child.on('error', () => { clearTimeout(timer); resolve({ code: -1, stdout, stderr: 'spawn_failed' }) })
-    child.on('close', (code) => { clearTimeout(timer); resolve({ code: code ?? -1, stdout, stderr }) })
+    child.on('close', (code) => { clearTimeout(timer); resolve({ code: capped ? -1 : (code ?? -1), stdout, stderr: capped ? 'output_too_large' : stderr }) })
     child.stdin.end(input)
   })
 }

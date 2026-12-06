@@ -105,6 +105,36 @@ describe('resolveVideoFile', () => {
   it('reports a missing allowlisted file as absent, so a remote desktop can relay it', async () => {
     expect(await open(path.join(root, 'renders', 'missing.mp4'))).toMatchObject({ status: 404, error: 'media_not_found' })
   })
+
+  it('has no 403-vs-404 filesystem existence oracle outside videoRoots in local-only mode', async () => {
+    let statCalls = 0
+    const trackedStat = async (target) => {
+      statCalls += 1
+      const { stat } = await import('node:fs/promises')
+      return stat(target)
+    }
+    const existingOutside = await resolveVideoFile(path.join(outside, 'secret.mp4'), [root], {
+      home,
+      fsStat: trackedStat,
+      allowRemoteFallback: false,
+    })
+    const missingOutside = await resolveVideoFile(path.join(outside, 'nonexistent.mp4'), [root], {
+      home,
+      fsStat: trackedStat,
+      allowRemoteFallback: false,
+    })
+    expect(existingOutside).toEqual({ ok: false, status: 403, error: 'media_forbidden' })
+    expect(missingOutside).toEqual({ ok: false, status: 403, error: 'media_forbidden' })
+    expect(statCalls).toBe(0)
+
+    const missingInside = await resolveVideoFile(path.join(root, 'renders', 'absent.mp4'), [root], {
+      home,
+      fsStat: trackedStat,
+      allowRemoteFallback: false,
+    })
+    expect(missingInside).toEqual({ ok: false, status: 404, error: 'media_not_found' })
+    expect(statCalls).toBe(1)
+  })
 })
 
 describe('posterRouteDecision', () => {
@@ -144,9 +174,13 @@ describe('serveVideoFile', () => {
       expect(await full.text()).toBe('hello')
       expect(full.headers.get('accept-ranges')).toBe('bytes')
       expect(full.headers.get('content-type')).toBe('video/mp4')
+      expect(full.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox; frame-ancestors 'none'")
+      expect(full.headers.get('cross-origin-resource-policy')).toBe('same-origin')
+      expect(full.headers.get('referrer-policy')).toBe('no-referrer')
       const partial = await fetch(`http://127.0.0.1:${port}/clip.mp4`, { headers: { Range: 'bytes=1-3' } })
       expect(partial.status).toBe(206)
       expect(partial.headers.get('content-range')).toBe('bytes 1-3/5')
+      expect(partial.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox; frame-ancestors 'none'")
       expect(await partial.text()).toBe('ell')
       const head = await fetch(`http://127.0.0.1:${port}/clip.mp4`, { method: 'HEAD', headers: { Range: 'bytes=0-1' } })
       expect(head.status).toBe(206)
@@ -155,6 +189,9 @@ describe('serveVideoFile', () => {
       const past = await fetch(`http://127.0.0.1:${port}/clip.mp4`, { headers: { Range: 'bytes=9-9' } })
       expect(past.status).toBe(416)
       expect(past.headers.get('content-range')).toBe('bytes */5')
+      expect(past.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox; frame-ancestors 'none'")
+      expect(past.headers.get('cross-origin-resource-policy')).toBe('same-origin')
+      expect(past.headers.get('referrer-policy')).toBe('no-referrer')
     } finally {
       server.close()
     }
@@ -234,6 +271,13 @@ describe('/api/video on the server', () => {
         headers: { Cookie: `hermesbot_session=${session}` },
       })
       expect(slipped.status).toBe(400)
+      const emojiClip = path.join(root, 'clip-🎬.mp4')
+      writeFileSync(emojiClip, 'hello world')
+      const emojiRes = await fetch(`http://127.0.0.1:${port}/api/video?${new URLSearchParams({ profile: 'studio', path: emojiClip })}`, {
+        headers: { Cookie: `hermesbot_session=${session}` },
+      })
+      expect(emojiRes.status).toBe(200)
+      expect(emojiRes.headers.get('content-disposition')).toContain("filename*=UTF-8''")
     } finally {
       child.kill()
     }
